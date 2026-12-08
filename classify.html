@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Coin classifier: Bengal Numismatic Atlas</title>
+  <meta name="description" content="Identify a historical coin of Bengal or North-East India from a photo. The model runs in your browser; your photo is never uploaded.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='29' fill='%23b8862f' stroke='%235c3d12' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%235c3d12' stroke-width='2' stroke-dasharray='2 3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/styles.css">
+  <style>
+    .cls-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr); gap:16px; align-items:start; }
+    .drop { display:block; border:2px dashed var(--line); border-radius:var(--radius); background:var(--card); padding:22px; text-align:center; cursor:pointer; transition:border-color .15s; }
+    .drop:hover, .drop.over { border-color:var(--accent); }
+    .drop p { margin:6px 0; color:var(--ink-2); }
+    .drop .big { font-weight:600; color:var(--ink); font-size:1.05rem; }
+    .preview { margin-top:12px; display:none; }
+    .preview img { max-width:100%; max-height:360px; border-radius:8px; border:1px solid var(--line); display:block; margin:0 auto; }
+    .examples { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+    .examples button { border:1px solid var(--line); background:var(--card); border-radius:8px; padding:4px; cursor:pointer; width:84px; font:11px var(--sans); color:var(--ink-2); }
+    .examples button:hover { border-color:var(--accent); }
+    .examples img { width:74px; height:74px; object-fit:cover; border-radius:6px; display:block; margin-bottom:2px; }
+    .status { font-size:14px; color:var(--ink-2); min-height:1.4em; margin:8px 0 0; }
+    .bar-list { margin:6px 0 14px; }
+    .bar-item { margin-bottom:8px; }
+    .bar-item .lab { display:flex; justify-content:space-between; gap:10px; font-size:14.5px; }
+    .bar-item .lab span:last-child { font-variant-numeric:tabular-nums; font-weight:600; }
+    .bar-item .sub { font-size:12.5px; color:var(--ink-2); }
+    .note-box { border-radius:8px; padding:10px 12px; font-size:14.5px; margin:4px 0 14px; }
+    .note-box.high { background:#e3f4e8; color:#1d5f3b; }
+    .note-box.medium { background:#fff1d1; color:#6f4a00; }
+    .note-box.low { background:#fde2e1; color:#8f1d14; }
+    table.meta-table { border-collapse:collapse; width:100%; font-size:14px; }
+    table.meta-table td { padding:4px 6px; border-bottom:1px solid var(--line); }
+    table.meta-table td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+    .empty-state { color:var(--ink-2); }
+    .empty-state h3 { color:var(--ink); }
+    @media (max-width:900px) { .cls-grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead" style="padding:30px 0 16px">
+    <div class="wrap">
+      <p class="eyebrow"><a href="./" style="color:inherit;text-decoration:none">← Bengal Numismatic Atlas</a></p>
+      <h1 style="font-size:clamp(1.8rem,4vw,2.5rem)">Coin classifier</h1>
+      <p class="lede">Identify a historical coin of Bengal or North-East India from a photo. The model runs entirely in your browser: <b>your photo is never uploaded</b>.</p>
+    </div>
+  </header>
+
+  <main id="main" class="wrap" style="padding-top:22px">
+    <div class="cls-grid">
+      <section class="panel" aria-labelledby="in-h" style="margin:0">
+        <h2 id="in-h" class="panel-title" style="font-size:15px">Your coin photo</h2>
+        <label class="drop" id="drop" tabindex="0">
+          <input id="file" type="file" accept="image/jpeg,image/png,image/webp,image/bmp,image/gif" hidden>
+          <p class="big">Drop a photo here, or click to choose one</p>
+          <p>JPG or PNG; one coin, centred, with both sides side by side if you have them</p>
+        </label>
+        <div class="preview" id="preview"><img id="preview-img" alt="The coin photo you chose"></div>
+        <div id="examples-box" hidden>
+          <p class="status" style="margin-top:14px">Or try a test image the model has never seen:</p>
+          <div class="examples" id="examples"></div>
+          <p class="status" id="examples-credit"></p>
+        </div>
+        <p class="status" id="status" role="status" aria-live="polite">Loading the model…</p>
+      </section>
+
+      <section class="panel" aria-labelledby="out-h" style="margin:0" id="results-panel">
+        <h2 id="out-h" class="panel-title" style="font-size:15px">Result</h2>
+        <div id="results"><p class="empty-state">Choose a photo to see the most likely coin types.</p></div>
+      </section>
+    </div>
+
+    <section class="panel" aria-labelledby="about-h" style="margin-top:16px">
+      <h2 id="about-h" class="panel-title" style="font-size:15px">About this model</h2>
+      <div id="model-info" class="empty-state">Loading…</div>
+      <p class="muted" style="font-size:13.5px;margin-top:10px">
+        <b>How to read the scores.</b> The probabilities were calibrated on held-out images, so among coins scored around 80%, roughly 80% should be right on photos like the training set.
+        The model always picks one of its trained classes, so a coin type it has never seen still gets a label, usually with low confidence.
+        It identifies types, not authenticity or value. Trained on catalogue photographs; phone photos with glare or a cluttered background may score lower.
+      </p>
+    </section>
+  </main>
+
+  <footer class="footer"><div class="wrap">Part of the <a href="./">Bengal Numismatic Atlas</a> · Code: MIT · Built by <a href="https://ariful21m.github.io">Ariful Islam</a></div></footer>
+
+  <script src="data/links.js"></script>
+  <script src="js/classifier-core.js"></script>
+  <script src="js/classify.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# For running the notebook or its tests outside Kaggle (Kaggle already has most of these).
+torch>=2.1
+torchvision>=0.16
+timm>=0.9
+onnx>=1.14
+onnxruntime>=1.16
+scikit-learn>=1.2
+pandas>=1.5
+matplotlib>=3.6
+pillow>=9.1
+# tests
+nbformat>=5.9
+nbclient>=0.9
+ipykernel>=6.0
+pytest>=7.0
+gradio>=5.0

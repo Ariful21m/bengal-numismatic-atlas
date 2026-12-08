@@ -1,0 +1,48 @@
+cff-version: 1.2.0
+message: "If you use the Bengal Numismatic Atlas or its classifier kit, please cite it as below, together with the dataset articles."
+title: "Bengal Numismatic Atlas: a sourced timeline and map of Bengal and North-East Indian coinage, with a leak-free coin-classifier kit"
+type: software
+authors:
+  - family-names: Islam
+    given-names: Ariful
+    affiliation: "International University of Business Agriculture and Technology (IUBAT)"
+    orcid: "https://orcid.org/0009-0003-0981-9522"
+version: 0.1.0
+date-released: "2026-12-08"
+license: MIT
+repository-code: "https://github.com/Ariful21m/bengal-numismatic-atlas"
+url: "https://ariful21m.github.io/bengal-numismatic-atlas/"
+keywords:
+  - numismatics
+  - cultural heritage
+  - digital humanities
+  - image classification
+  - data leakage
+  - calibration
+references:
+  - type: article
+    title: "Ancient Bengal numismatic dataset of Vanga Janapada, Gauda, Samatata, and Harikela coinage"
+    authors:
+      - family-names: Al Mamoon
+        given-names: Ishtiak
+      - family-names: Islam
+        given-names: Ariful
+      - name: "et al."
+    journal: "Data in Brief"
+    volume: 68
+    year: 2026
+    doi: "10.1016/j.dib.2026.113117"
+  - type: article
+    title: "A novel dataset of North-Eastern Indian coins for machine learning-based classification"
+    authors:
+      - family-names: Al Mamoon
+        given-names: Ishtiak
+      - family-names: Kabir
+        given-names: Saddat
+      - family-names: Islam
+        given-names: Ariful
+      - name: "et al."
+    journal: "Data in Brief"
+    volume: 66
+    year: 2026
+    doi: "10.1016/j.dib.2026.112813"
