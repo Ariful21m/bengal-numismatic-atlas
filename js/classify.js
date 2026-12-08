@@ -1,16 +1,19 @@
-/* Coin classifier page: runs the exported ONNX model in the browser with ONNX Runtime Web. */
+/* Coin classifier page: runs the exported ONNX model in the browser with ONNX Runtime Web.
+   One model per collection, each in its own folder of the Hugging Face model repository (data/links.js). */
 (function () {
   "use strict";
   const C = window.CoinCore;
   const LINKS = window.ATLAS_LINKS || {};
-  const MODEL_BASE = LINKS.model || "";
+  const MODEL_ROOT = LINKS.model || "";
   const ORT_BASE = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
   const MAX_SIDE = 2048; // very large photos are first reduced to this size, to save memory
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const pct = (p) => `${(p * 100).toFixed(p >= 0.995 || p < 0.001 ? 0 : 1)}%`;
-  const state = { session: null, meta: null, labels: null, busy: false };
+  const state = { session: null, meta: null, labels: null, busy: false, collection: C.collectionFromHash(location.hash), loadId: 0 };
+  const base = () => `${MODEL_ROOT}${state.collection.id}/`;
+  const current = (id) => id === state.loadId;   // false once the visitor has switched to another collection
 
   function setStatus(text) { $("status").textContent = text; }
 
@@ -41,17 +44,23 @@
     return out;
   }
 
+  function setInputEnabled(on) {
+    $("drop").setAttribute("aria-disabled", on ? "false" : "true");
+    $("file").disabled = !on;
+    $("drop").style.opacity = on ? 1 : 0.5;
+  }
+
   function notPublished(detail) {
-    $("drop").setAttribute("aria-disabled", "true");
-    $("file").disabled = true;
-    $("drop").style.opacity = 0.5;
+    setInputEnabled(false);
     setStatus("");
-    $("results").innerHTML = `<div class="empty-state"><h3>The classifier has not been published yet</h3>
-      <p>The model is trained with the atlas's Kaggle notebook and then placed in a free Hugging Face model repository.
-      Once <code>model.onnx</code> and <code>labels.json</code> are there, this page works automatically.</p>
+    const name = state.collection.name;
+    $("results").innerHTML = `<div class="empty-state"><h3>The ${esc(name)} model has not been published yet</h3>
+      <p>Each collection's model is trained with the atlas's Kaggle notebook and then placed in its own folder of a free
+      Hugging Face model repository. Once <code>${esc(state.collection.id)}/model.onnx</code> and <code>labels.json</code> are there,
+      this page works automatically. Meanwhile, try another collection above.</p>
       <p class="muted" style="font-size:13px">Details: ${esc(detail)}</p>
       ${LINKS.github ? `<p><a class="btn" href="${esc(LINKS.github)}">How to train it (GitHub)</a></p>` : ""}</div>`;
-    $("model-info").textContent = "No model yet.";
+    $("model-info").textContent = `No ${name} model yet.`;
   }
 
   function renderModelInfo(meta) {
@@ -71,55 +80,89 @@
     $("model-info").innerHTML = (demo ? `<p class="note-box medium">This model was trained in demo mode on synthetic coins. Replace it with a model trained on real data.</p>` : "") +
       `<table class="meta-table">${rows.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join("")}</table>` +
       (meta.dataset_citation ? `<p class="muted" style="font-size:13px;margin-top:8px">Data: ${esc(meta.dataset_citation)}</p>` : "") +
-      (LINKS.modelPage ? `<p style="font-size:13.5px;margin-top:6px"><a href="${esc(LINKS.modelPage)}">Model files and model card</a></p>` : "");
+      (LINKS.modelPage ? `<p style="font-size:13.5px;margin-top:6px"><a href="${esc(`${LINKS.modelPage}/tree/main/${state.collection.id}`)}">Model files and model card</a></p>` : "");
   }
 
   function renderExamples(meta) {
     const ex = (meta.examples || []).filter((e) => e && e.file);
     if (!ex.length) return;
+    const folder = base();
     $("examples-box").hidden = false;
     $("examples").innerHTML = ex.map((e, i) =>
-      `<button type="button" data-i="${i}" title="True class: ${esc(e.label)}"><img src="${esc(MODEL_BASE + e.file)}" alt="Example coin ${i + 1}" loading="lazy" crossorigin="anonymous">${esc((e.display || e.label || "").slice(0, 22))}</button>`).join("");
+      `<button type="button" data-i="${i}" title="True class: ${esc(e.label)}"><img src="${esc(folder + e.file)}" alt="Example coin ${i + 1}" loading="lazy" crossorigin="anonymous">${esc(C.cleanName(e.display || e.label || "").slice(0, 22))}</button>`).join("");
     $("examples").querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
       const e = ex[Number(b.dataset.i)];
       try {
-        const blob = await (await fetch(MODEL_BASE + e.file)).blob();
+        const blob = await (await fetch(folder + e.file)).blob();
         classifyBlob(blob, e.label);
       } catch (err) { setStatus(`Could not load the example: ${err.message}`); }
     }));
     if (meta.dataset_citation) $("examples-credit").textContent = `Example images: ${meta.dataset_citation}`;
   }
 
-  async function init() {
-    if (!MODEL_BASE) return notPublished("no model address is set in data/links.js");
+  async function load(id) {
+    if (!MODEL_ROOT) return notPublished("no model address is set in data/links.js");
+    const folder = base();
     let meta;
     try {
-      const res = await fetch(MODEL_BASE + "labels.json");
-      if (!res.ok) return notPublished(`labels.json was not found (${res.status})`);
+      const res = await fetch(folder + "labels.json");
+      if (!current(id)) return;
+      if (!res.ok) return notPublished(`${state.collection.id}/labels.json was not found (${res.status})`);
       meta = await res.json();
     } catch (err) {
-      return notPublished(`the model folder could not be reached (${err.message})`);
+      if (current(id)) notPublished(`the model folder could not be reached (${err.message})`);
+      return;
     }
+    if (!current(id)) return;
     const problems = C.validateMeta(meta);
     if (problems.length) return notPublished(problems.join("; "));
     state.meta = meta;
     state.labels = C.displayLabels(meta);
     renderModelInfo(meta);
     renderExamples(meta);
+    setInputEnabled(true);
     try {
       setStatus("Loading the inference engine…");
       if (!window.ort) await loadScript(ORT_BASE + "ort.wasm.min.js");
       window.ort.env.wasm.wasmPaths = ORT_BASE;
       window.ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
-      const bytes = await fetchWithProgress(MODEL_BASE + "model.onnx", (got, total) =>
-        setStatus(`Downloading the model… ${Math.round((100 * got) / total)}% of ${(total / 1e6).toFixed(1)} MB (only the first time)`));
+      const bytes = await fetchWithProgress(folder + "model.onnx", (got, total) => {
+        if (current(id)) setStatus(`Downloading the model… ${Math.round((100 * got) / total)}% of ${(total / 1e6).toFixed(1)} MB (only the first time)`);
+      });
+      if (!current(id)) return;
       setStatus("Preparing the model…");
-      state.session = await window.ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
-      setStatus(`Ready. ${meta.classes.length} coin types. Your photo stays on this device.`);
+      const session = await window.ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
+      if (!current(id)) { try { session.release(); } catch (e) { /* already gone */ } return; }
+      state.session = session;
+      setStatus(`Ready: ${state.collection.name}, ${meta.classes.length} coin types. Your photo stays on this device.`);
     } catch (err) {
+      if (!current(id)) return;
       setStatus("");
       $("results").innerHTML = `<p class="note-box low">The model could not be loaded: ${esc(err.message)}. Try reloading the page, or use a recent Chrome, Edge, Firefox or Safari.</p>`;
     }
+  }
+
+  function renderPicker() {
+    $("collections").innerHTML = C.COLLECTIONS.map((c) => `<label class="pick">
+        <input type="radio" name="collection" value="${esc(c.id)}"${c.id === state.collection.id ? " checked" : ""}>
+        <span><b>${esc(c.name)}</b><small>${esc(c.span)}</small></span></label>`).join("");
+    $("collections").querySelectorAll("input").forEach((r) => r.addEventListener("change", () => {
+      if (r.checked) history.replaceState(null, "", `#${r.value}`), select(C.collectionFromHash(r.value));
+    }));
+  }
+
+  function select(collection) {
+    if (state.session) { try { state.session.release(); } catch (e) { /* ignore */ } }
+    Object.assign(state, { collection, session: null, meta: null, labels: null, busy: false, loadId: state.loadId + 1 });
+    $("collections").querySelectorAll("input").forEach((r) => { r.checked = r.value === collection.id; });
+    document.title = `${collection.name} coin classifier: Bengal Numismatic Atlas`;
+    $("preview").style.display = "none";
+    $("examples-box").hidden = true; $("examples").innerHTML = ""; $("examples-credit").textContent = "";
+    $("results").innerHTML = `<p class="empty-state">Choose a photo of a ${esc(collection.name)} coin to see the most likely types.</p>`;
+    $("model-info").textContent = "Loading…";
+    setInputEnabled(true);
+    setStatus("Loading the model…");
+    load(state.loadId);
   }
 
   function imageFromBlob(blob) {
@@ -152,6 +195,7 @@
       return;
     }
     if (!state.session) { setStatus("The model is still loading. Please wait a moment."); return; }
+    const id = state.loadId;
     state.busy = true;
     try {
       const { img, url } = await imageFromBlob(blob);
@@ -164,8 +208,10 @@
       const rgb = C.resizeBicubicRGB(data, w, h, s, s);
       const x = C.toTensor(rgb, s, s, state.meta.input.mean, state.meta.input.std);
       const feeds = { [state.session.inputNames[0]]: new window.ort.Tensor("float32", x, [1, 3, s, s]) };
-      const out = await state.session.run(feeds);
-      const probs = out[state.session.outputNames[0]].data;
+      const session = state.session;
+      const out = await session.run(feeds);
+      if (!current(id)) return;
+      const probs = out[session.outputNames[0]].data;
       if (probs.length !== state.meta.classes.length) throw new Error(`the model gives ${probs.length} outputs but labels.json lists ${state.meta.classes.length} classes`);
       renderResults(probs, performance.now() - t0, trueLabel);
       setStatus("Done. Your photo stayed on this device.");
@@ -178,17 +224,17 @@
 
   function renderResults(probs, ms, trueLabel) {
     const meta = state.meta;
-    const groups = meta.groups || meta.classes.map((c) => (c.includes("/") ? c.split("/")[0] : "all"));
+    const groups = C.groupsOf(meta);
     const top = C.topK(probs, Math.min(5, probs.length));
     const note = C.confidenceNote(top[0][1], state.labels[top[0][0]]);
     const bar = (p) => `<span class="bar-track" style="display:block;margin-top:3px"><span class="bar-fill" style="display:block;width:${Math.max(1, p * 100).toFixed(1)}%;background:#0072B2"></span></span>`;
-    const truth = trueLabel ? `<p class="muted" style="font-size:13.5px">This test image's true class: <b>${esc(String(trueLabel).split("/").pop().replace(/_/g, " "))}</b></p>` : "";
+    const truth = trueLabel ? `<p class="muted" style="font-size:13.5px">This test image's true class: <b>${esc(C.cleanName(String(trueLabel).split("/").pop()))}</b></p>` : "";
     $("results").innerHTML = `
       <div class="note-box ${note.level}">${esc(note.text)}</div>${truth}
       <h3 style="font-size:1rem;margin:0 0 6px">Most likely coin types</h3>
       <div class="bar-list">${top.map(([i, p]) => `<div class="bar-item"><div class="lab"><span>${esc(state.labels[i])}</span><span>${pct(p)}</span></div>
-        <div class="sub">${esc(meta.classes[i].split("/").slice(0, -1).join(" › ").replace(/_/g, " "))}</div>${bar(p)}</div>`).join("")}</div>
-      <h3 style="font-size:1rem;margin:0 0 6px">Tradition or region</h3>
+        <div class="sub">${esc(C.classPath(meta.classes[i]))}</div>${bar(p)}</div>`).join("")}</div>
+      <h3 style="font-size:1rem;margin:0 0 6px">${state.collection.id === "bengal-sultanate" ? "Period" : "Tradition or region"}</h3>
       <div class="bar-list">${C.groupProbabilities(probs, groups).slice(0, 5).map(([g, p]) => `<div class="bar-item"><div class="lab"><span>${esc(g)}</span><span>${pct(p)}</span></div>${bar(p)}</div>`).join("")}</div>
       <p class="muted" style="font-size:12.5px">Computed on this device in ${Math.round(ms)} ms.</p>`;
   }
@@ -201,5 +247,10 @@
   $("drop").addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) classifyBlob(f); });
   window.addEventListener("paste", (e) => { const f = [...(e.clipboardData || {}).files || []][0]; if (f) classifyBlob(f); });
 
-  init();
+  window.addEventListener("hashchange", () => {
+    const c = C.collectionFromHash(location.hash);
+    if (c.id !== state.collection.id) select(c);
+  });
+  renderPicker();
+  select(state.collection);
 })();

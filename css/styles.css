@@ -135,6 +135,8 @@ section { padding: 40px 0 8px; }
 .bar-track { background: #efe7d8; border-radius: 4px; height: 12px; }
 .bar-fill { height: 12px; border-radius: 4px; }
 .bar-row .n { text-align: right; font-variant-numeric: tabular-nums; }
+.group-list { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 4px; }
+.group-list li { font-size: 13.5px; padding: 2px 0 2px 8px; }
 .note { font-size: 13px; color: var(--ink-2); border-left: 3px solid var(--g-ancient); padding-left: 10px; margin: 0 0 12px; }
 .card .links { margin-top: auto; display: flex; gap: 8px; flex-wrap: wrap; }
 .pending { color: var(--ink-2); font-style: italic; }

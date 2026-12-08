@@ -9,6 +9,8 @@ import nbformat as nbf
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "bengal_coin_classifier.ipynb"
+# The Mendeley download helper is kept in its own file so that it can be unit-tested; it is copied into the notebook.
+MENDELEY_SRC = (HERE / "mendeley_download.py").read_text(encoding="utf-8").split('"""', 2)[2].strip("\n")
 
 cells = []
 
@@ -24,10 +26,14 @@ def code(text):
 md(r"""
 # Bengal coin classifier: leak-free training, calibration and ONNX export
 
-This notebook trains an image classifier for a folder-organised coin dataset, such as
-[Ancient Bengal coins](https://doi.org/10.17632/hpcxjy2z4v.1) (52 classes) or
-[North-Eastern Indian coins](https://doi.org/10.17632/275grzntd3.3), and exports it for the
-[coin classifier web page](https://ariful21m.github.io/bengal-numismatic-atlas/classify.html), which runs the model in the visitor's browser.
+This notebook trains an image classifier for one of three coin collections, or any folder-organised coin dataset, and exports it for the
+[coin classifier web page](https://ariful21m.github.io/bengal-numismatic-atlas/classify.html), which runs the model in the visitor's browser:
+
+| `COLLECTION` | Dataset | Images | Classes |
+|---|---|---|---|
+| `"ancient-bengal"` | [Ancient Bengal coins](https://doi.org/10.17632/hpcxjy2z4v.1), 5th c. BCE to 10th c. CE | 2,704 | 52 |
+| `"bengal-sultanate"` | [Bengal Sultanate coins](https://doi.org/10.17632/csfzn53hyb.1), c. 1203 to 1576 CE | 6,947 | 53 |
+| `"ne-india"` | [North-Eastern Indian coins](https://doi.org/10.17632/275grzntd3.3), 9th c. to 1947 | 2,147 | 51 |
 
 **What it does**
 1. Finds the class folders by itself (any depth; `obverse`/`reverse` sub-folders are merged into their coin type).
@@ -39,19 +45,24 @@ This notebook trains an image classifier for a folder-organised coin dataset, su
 7. Exports `model.onnx` and `labels.json`, checks that ONNX Runtime gives the same answers as PyTorch, and writes a model card
    and a few example images: everything a free Hugging Face model repository needs to serve the web page.
 
-**Run it on Kaggle**
-1. *Add Input* → search for the dataset (or upload the Mendeley zip as your own dataset).
-2. *Settings* → Accelerator **GPU T4 x2** or **P100**, and Internet **on** (needed to download the pretrained weights).
-3. *Run All*. About 15–30 minutes on a GPU. The results are in `/kaggle/working/coin_model/`.
+**Run it on Kaggle** (or Google Colab)
+1. In the settings cell below, set `COLLECTION`.
+2. *Settings* → Accelerator **GPU T4 x2** or **P100**, and Internet **on**. With Internet on and no dataset attached,
+   the notebook downloads the images from Mendeley Data by itself (a few minutes; 5.5 GB for the Sultanate set).
+   Alternatively, attach the dataset with *Add Input*.
+3. *Run All*. About 15–40 minutes on a GPU. The results are in `/kaggle/working/coin_model/`.
+4. Repeat with the next `COLLECTION`. Each model goes into its own folder of the same Hugging Face repository.
 
-With no dataset attached, the notebook runs in **demo mode** on a small set of synthetic coins, so you can see every step work first.
+To see every step work first, set `DEMO = True`: the notebook then runs on a small set of synthetic coins.
 """)
 
 code(r"""
 # ---- Settings: the only cell you normally need to edit ----
 import os
 
-DATA_ROOT = None        # None = find the images under /kaggle/input automatically
+COLLECTION = "ancient-bengal"   # "ancient-bengal", "bengal-sultanate" or "ne-india"; None = your own dataset (set DATA_ROOT)
+DATA_ROOT = None        # None = find the images under /kaggle/input, or else download them from Mendeley Data
+DOWNLOAD_FROM_MENDELEY = True   # needs Internet on
 LABEL_DEPTH = None      # None = one class per leaf folder; 1 = top-level folder only (e.g. region), 2 = two levels, ...
 MODEL_NAME = "efficientnet_b0.ra_in1k"  # any timm model; small and fast in a browser (about 16 MB).
                                         # For the best accuracy try "convnext_tiny.fb_in22k_ft_in1k" (about 110 MB).
@@ -73,10 +84,31 @@ OUT_DIR = "/kaggle/working/coin_model" if os.path.isdir("/kaggle/working") else 
 DEMO = None             # None = demo mode only if no images are found; True/False to force
 
 # For the published model (model card, web page)
-DATASET_NAME = None     # e.g. "Ancient Bengal coins"; None = the dataset folder name
-DATASET_CITATION = ""   # e.g. "Al Mamoon et al. (2026), Data in Brief 68, 113117, doi:10.1016/j.dib.2026.113117 (CC BY 4.0)"
+DATASET_NAME = None     # None = from COLLECTION (or the dataset folder name)
+DATASET_CITATION = None # None = from COLLECTION
 SHARE_EXAMPLES = 6      # test images copied (as JPEG) for the web page's examples; 0 = none. Check the dataset licence.
 MODEL_LICENSE = "cc-by-4.0"
+HF_REPO_ID = "Islamarif/bengal-coin-classifier"   # Hugging Face model repository that the web page reads
+UPLOAD_TO_HF = False    # True = upload the model at the end; needs a secret named HF_TOKEN (a write token) in Kaggle or Colab
+
+COLLECTIONS = {
+    "ancient-bengal": {
+        "name": "Ancient Bengal coins", "mendeley": ("hpcxjy2z4v", 1), "match": ["ancient", "hpcxjy2z4v", "samatata", "harikela"],
+        "citation": "Al Mamoon IA, Islam A, Laisa WH, et al. (2026). Ancient Bengal numismatic dataset of Vanga Janapada, Gauda, "
+                    "Samatata, and Harikela coinage. Data in Brief 68, 113117. doi:10.1016/j.dib.2026.113117. "
+                    "Images: Mendeley Data, doi:10.17632/hpcxjy2z4v.1 (CC BY 4.0)"},
+    "bengal-sultanate": {
+        "name": "Bengal Sultanate coins", "mendeley": ("csfzn53hyb", 1), "match": ["sultan", "csfzn53hyb"],
+        "citation": "Al Mamoon IA, Islam A (2026). Bengal Sultanate Coin Dataset. Mendeley Data, version 1. "
+                    "doi:10.17632/csfzn53hyb.1 (CC BY 4.0)"},
+    "ne-india": {
+        "name": "North-Eastern Indian coins", "mendeley": ("275grzntd3", 3), "match": ["north", "eastern", "ne-india", "275grzntd3", "assam", "tripura"],
+        "citation": "Al Mamoon IA, Kabir S, Islam A, et al. (2026). A novel dataset of North-Eastern Indian coins for machine "
+                    "learning-based classification. Data in Brief 66, 112813. doi:10.1016/j.dib.2026.112813. "
+                    "Images: Mendeley Data, doi:10.17632/275grzntd3.3 (CC BY 4.0)"},
+}
+assert COLLECTION is None or COLLECTION in COLLECTIONS, f"COLLECTION must be one of {list(COLLECTIONS)} or None"
+INFO = COLLECTIONS.get(COLLECTION, {})
 
 # The automated test sets COINKIT_SMOKE=1 to run every cell quickly on a CPU.
 SMOKE = os.environ.get("COINKIT_SMOKE") == "1"
@@ -145,14 +177,22 @@ md(r"""
 code(r"""
 IMAGE_EXT = {".tif", ".tiff", ".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 SIDE_FOLDERS = {"obverse", "reverse", "obv", "rev", "front", "back"}
+SKIP_FOLDERS = {"copyright information", "annotation files", "__macosx"}
+
+# ---- Download from Mendeley Data (public API, no account needed) ----
+""" + MENDELEY_SRC + r"""
 
 def make_demo_coins(root, n_per_class=24, size=96, seed=0):
-    # Draw a small synthetic coin set in nested folders, with planted duplicates.
+    # Draw a small synthetic coin set laid out like a Mendeley dataset (Data Files/<group>/.../<class>), with planted duplicates.
+    # "Minor_Kings" sits directly under Data Files, like the Bengal Sultanate set's "Minor Sultan" class.
     rng = np.random.default_rng(seed)
     classes = ["Kingdom_A/King_1", "Kingdom_A/King_2", "Kingdom_A/King_3", "Kingdom_B/King_4",
-               "Kingdom_B/King_5", "Kingdom_C/Dynasty_X/King_6", "Kingdom_C/King_7"]
-    metal = {"Kingdom_A": (196, 160, 70), "Kingdom_B": (175, 178, 182), "Kingdom_C": (170, 110, 70)}
-    root = Path(root)
+               "Kingdom_B/King_5", "Kingdom_C/Dynasty_X/King_6", "Kingdom_C/King_7", "Minor_Kings"]
+    metal = {"Kingdom_A": (196, 160, 70), "Kingdom_B": (175, 178, 182), "Kingdom_C": (170, 110, 70), "Minor_Kings": (150, 140, 120)}
+    top = Path(root)
+    (top / "Copyright Information").mkdir(parents=True)
+    Image.new("RGB", (40, 20), "white").save(top / "Copyright Information" / "licence.png")   # must not become a class
+    root = top / "Data Files"
     for ci, cls in enumerate(classes):
         for k in range(n_per_class):
             base = np.array(metal[cls.split("/")[0]]) + rng.integers(-18, 18, 3)
@@ -181,11 +221,20 @@ def make_demo_coins(root, n_per_class=24, size=96, seed=0):
         Image.open(src).rotate(90).save(root / cls / f"dup_rot_{ci}.tif"); planted.append((str(src), str(root / cls / f"dup_rot_{ci}.tif")))
     src = sorted((root / classes[0]).glob("coin_*.tif"))[1]
     shutil.copy(src, root / classes[1] / "dup_wrong_class.tif"); planted.append((str(src), str(root / classes[1] / "dup_wrong_class.tif")))
-    (root / "planted_duplicates.json").write_text(json.dumps(planted))
-    return root
+    (top / "planted_duplicates.json").write_text(json.dumps(planted))
+    return top
 
 def list_images(root):
-    return sorted(p for p in Path(root).rglob("*") if p.suffix.lower() in IMAGE_EXT and p.is_file() and not p.name.startswith("."))
+    return sorted(p for p in Path(root).rglob("*") if p.suffix.lower() in IMAGE_EXT and p.is_file() and not p.name.startswith(".")
+                  and not any(part.strip().lower() in SKIP_FOLDERS for part in p.relative_to(root).parts))
+
+def data_files_folder(root):
+    # Mendeley datasets keep the images in a folder called "Data Files", beside annotation and copyright folders.
+    root = Path(root)
+    for d in sorted(p for p in root.rglob("*") if p.is_dir() and len(p.relative_to(root).parts) <= 3):
+        if d.name.strip().lower() in DATA_FOLDER_NAMES and list_images(d):
+            return d
+    return root
 
 def class_dir(p):
     d = p.parent
@@ -206,16 +255,33 @@ def find_data_root():
         return None
     best, n = counts.most_common(1)[0]
     if len(counts) > 1:
-        print("Several inputs hold images; using the largest. Set DATA_ROOT to choose:", dict(counts))
+        hits = [c for c in counts if any(k in str(c).lower() for k in INFO.get("match", []))]
+        if len(hits) == 1:
+            best = hits[0]
+            print(f"Several inputs hold images; using {best}, which matches COLLECTION = {COLLECTION!r}.")
+        else:
+            print("Several inputs hold images; using the largest. Set DATA_ROOT to choose:", {str(k): v for k, v in counts.items()})
     return best
 
-if DATA_ROOT is None:
+def download_collection():
+    dataset_id, version = INFO["mendeley"]
+    base = Path("/kaggle/temp") if Path("/kaggle/temp").is_dir() else Path(tempfile.gettempdir())
+    return mendeley_download(dataset_id, version, base / f"mendeley_{dataset_id}_v{version}")
+
+if DATA_ROOT is None and DEMO is not True:
     DATA_ROOT = find_data_root()
+    if DATA_ROOT is None and DOWNLOAD_FROM_MENDELEY and INFO:
+        try:
+            DATA_ROOT = download_collection()
+        except Exception as err:
+            print(f"Could not download {INFO['name']} from Mendeley Data ({err}).\n"
+                  "Is Internet on (Kaggle: Settings -> Internet)? Otherwise attach the dataset with Add Input.")
 if DEMO is None:
     DEMO = DATA_ROOT is None or not list_images(DATA_ROOT)
 if DEMO:
     DATA_ROOT = make_demo_coins(Path(tempfile.mkdtemp(prefix="demo_coins_")))
-    print("DEMO MODE: no dataset attached, so a small synthetic coin set was generated. Attach a dataset and re-run for real results.")
+    print("DEMO MODE: a small synthetic coin set was generated. Set COLLECTION (with Internet on) or attach a dataset for real results.")
+DATA_ROOT = data_files_folder(DATA_ROOT)
 
 paths = list_images(DATA_ROOT)
 leaf_dirs = sorted({class_dir(p) for p in paths})
@@ -234,8 +300,11 @@ if len(dropped):
 CLASSES = sorted(df.label.unique())
 CLASS_TO_IDX = {c: i for i, c in enumerate(CLASSES)}
 df["y"] = df.label.map(CLASS_TO_IDX)
-df["group_name"] = [c.split("/")[0] if "/" in c else "all" for c in df.label]
-GROUP_OF = {c: (c.split("/")[0] if "/" in c else "all") for c in CLASSES}
+# The group is the top-level folder (tradition, region or dynasty). A class directly at the top level is its own group,
+# unless no class is nested at all (a flat dataset), when every class is in one group.
+NESTED = any("/" in c for c in CLASSES)
+GROUP_OF = {c: c.split("/")[0] if "/" in c else (c if NESTED else "all") for c in CLASSES}
+df["group_name"] = df.label.map(GROUP_OF)
 print(f"Data root: {common}")
 print(f"{len(df)} images in {len(CLASSES)} classes; top-level groups: {dict(Counter(GROUP_OF.values()))}")
 print(df.groupby("group_name").label.agg(images="size", classes="nunique").to_string())
@@ -572,7 +641,8 @@ md(r"""
 ## 6. Export for the web page
 `model.onnx` takes a batch of RGB images (`N×3×H×W`, resized and normalised as in `labels.json`) and
 returns calibrated class probabilities. `labels.json` holds the classes, the preprocessing and the test results.
-The folder `hf_model_repo/` (also zipped as `coin_model.zip`) is ready to upload to a free Hugging Face model repository.
+The folder `hf_model_repo/` (also zipped as `coin_model.zip`) is ready to upload to a free Hugging Face model repository:
+the model goes into a sub-folder named after the collection (for example `bengal-sultanate/`), so the three models can share one repository.
 """)
 
 code(r"""
@@ -586,6 +656,8 @@ class Deploy(nn.Module):
 
 deploy = Deploy(deepcopy(model).float().cpu().eval(), TEMPERATURE).eval()
 onnx_path = OUT / "model.onnx"
+MODEL_FOLDER = "demo" if DEMO else (COLLECTION or "custom")
+PAGE_URL = "https://ariful21m.github.io/bengal-numismatic-atlas/classify.html"
 meta = {
     "format": "bengal-coin-classifier/1",
     "classes": CLASSES,
@@ -595,27 +667,29 @@ meta = {
               "layout": "NCHW", "color": "RGB", "scale": "0-1"},
     "temperature": TEMPERATURE,
     "model_name": MODEL_NAME, "pretrained": PRETRAINED,
-    "dataset": "demo (synthetic coins)" if DEMO else Path(common).name,
-    "dataset_name": "Demo (synthetic coins)" if DEMO else (DATASET_NAME or Path(common).name),
-    "dataset_citation": "" if DEMO else DATASET_CITATION,
+    "collection": MODEL_FOLDER,
+    "dataset": "demo (synthetic coins)" if DEMO else (COLLECTION or Path(common).name),
+    "dataset_name": "Demo (synthetic coins)" if DEMO else (DATASET_NAME or INFO.get("name") or Path(common).name),
+    "dataset_citation": "" if DEMO else (DATASET_CITATION if DATASET_CITATION is not None else INFO.get("citation", "")),
     "label_depth": LABEL_DEPTH, "split_seed": SEED, "duplicate_threshold": DUP_THRESHOLD,
     "test_results": {k: round(v, 4) if isinstance(v, float) else v for k, v in results.items()},
     "created": str(date.today()),
 }
 # A few test images for the web page's examples (one per class, chosen at random, not by result)
 REPO = OUT / "hf_model_repo"
+DEST = REPO / MODEL_FOLDER
 if REPO.exists():
     shutil.rmtree(REPO)
-(REPO / "examples").mkdir(parents=True)
+(DEST / "examples").mkdir(parents=True)
 examples = []
 if SHARE_EXAMPLES:
     pool = splits["test"].groupby("label").head(1).sample(frac=1.0, random_state=SEED).head(SHARE_EXAMPLES)
     for j, r in enumerate(pool.itertuples()):
         name = f"examples/example_{j + 1}.jpg"
-        im = load_rgb(r.path); im.thumbnail((512, 512)); im.save(REPO / name, quality=92)
+        im = load_rgb(r.path); im.thumbnail((512, 512)); im.save(DEST / name, quality=92)
         examples.append({"file": name, "label": r.label, "display": r.label.split("/")[-1].replace("_", " ")})
 meta["examples"] = examples
-for folder in (OUT, REPO):
+for folder in (OUT, DEST):
     (folder / "labels.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
 (OUT / "metrics.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 
@@ -624,13 +698,13 @@ r = meta["test_results"]
 metric_rows = [(n, r[key]) for key, n in [("accuracy", "Accuracy"), ("macro_f1", "Macro-F1"), ("balanced_accuracy", "Balanced accuracy"),
                (f"top{k}_accuracy", f"Top-{k} accuracy"), ("group_accuracy", "Accuracy at the tradition or region level"),
                ("ece_before", "Expected calibration error, before scaling"), ("ece_after", "Expected calibration error, after scaling")] if key in r]
+FRONT = ["---", f"license: {MODEL_LICENSE}", "library_name: onnx", "pipeline_tag: image-classification",
+         "tags:", "- numismatics", "- coins", "- cultural-heritage", "- onnx", "- timm", "---", ""]
 card = [
-    "---", f"license: {MODEL_LICENSE}", "library_name: onnx", "pipeline_tag: image-classification",
-    "tags:", "- numismatics", "- coins", "- cultural-heritage", "- onnx", "- timm", "---", "",
     f"# Bengal coin classifier: {meta['dataset_name']}", "",
     f"Identifies {len(CLASSES)} coin types from a photo. Trained with the leak-free notebook of the "
     "[Bengal Numismatic Atlas](https://github.com/Ariful21m/bengal-numismatic-atlas).", "",
-    "**Try it in your browser** (the photo never leaves your device): https://ariful21m.github.io/bengal-numismatic-atlas/classify.html", "",
+    f"**Try it in your browser** (the photo never leaves your device): {PAGE_URL}#{MODEL_FOLDER}", "",
     "## Test results", "",
     f"On {r.get('test_images', '?')} test images that were never used for training, model selection or calibration:", "",
     "| Metric | Value |", "|---|---|"] + [f"| {n} | {v:.3f} |" for n, v in metric_rows] + ["",
@@ -639,7 +713,7 @@ card = [
     "## Files", "",
     "- `model.onnx`: input `image`, N×3×S×S RGB, resized with bicubic interpolation, scaled to 0–1 and normalised with the mean and std in `labels.json`; output `probabilities`, calibrated, summing to 1.",
     "- `labels.json`: classes, groups, preprocessing, temperature and test results.",
-    "- `examples/`: a few test images.", "",
+    "- `examples/`: a few test images, one per class, chosen at random.", "",
     "## Use in Python", "", "```python",
     "import json, numpy as np, onnxruntime as ort",
     "from PIL import Image",
@@ -660,7 +734,23 @@ card = [
     "- The model always answers with one of its classes, so an unseen coin type still gets a label, usually with low confidence.",
     "- It identifies types, not authenticity or value.",
 ]
-(REPO / "README.md").write_text("\n".join(card) + "\n", encoding="utf-8")
+(DEST / "README.md").write_text("\n".join(card) + "\n", encoding="utf-8")
+
+# Front page of the repository: the same text on every run, so uploading one collection never changes the others.
+rows = [f"| [`{k}/`](https://huggingface.co/{HF_REPO_ID}/tree/main/{k}) | {v['name']} | [classify]({PAGE_URL}#{k}) | {v['citation']} |"
+        for k, v in COLLECTIONS.items()]
+front = FRONT + [
+    "# Bengal coin classifiers", "",
+    "Image classifiers for historical coins of Bengal and North-East India, one per dataset, trained with the leak-free notebook of the "
+    "[Bengal Numismatic Atlas](https://github.com/Ariful21m/bengal-numismatic-atlas). "
+    "They run in the browser with ONNX Runtime Web, so a visitor's photo never leaves the device.", "",
+    "| Folder | Collection | Web page | Data |", "|---|---|---|---|"] + rows + ["",
+    "Each folder holds `model.onnx` (calibrated class probabilities), `labels.json` (classes, preprocessing, temperature and test results), "
+    "`README.md` (test results and how to use the model) and `examples/`. A folder appears once its model has been trained.", "",
+    "Duplicate and near-duplicate photos, including rotated copies, were grouped before the train/validation/test split, "
+    "so the test results are not inflated by copies of training images.", "",
+    "The model weights are released under CC BY 4.0; the images belong to the cited datasets (CC BY 4.0).", ""]
+(REPO / "README.md").write_text("\n".join(front), encoding="utf-8")
 
 if onnx is not None:
     dummy = torch.randn(1, 3, IMG_SIZE, IMG_SIZE)
@@ -681,14 +771,52 @@ if onnx is not None:
     diff = float(np.abs(ref - got).max())
     assert diff < 1e-4, f"ONNX and PyTorch disagree by {diff}"
     print(f"Exported {onnx_path} ({onnx_path.stat().st_size / 1e6:.1f} MB). ONNX Runtime matches PyTorch (max difference {diff:.1e}).")
-    shutil.copy(onnx_path, REPO / "model.onnx")
+    shutil.copy(onnx_path, DEST / "model.onnx")
     with zipfile.ZipFile(OUT / "coin_model.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(REPO.rglob("*")):
             if f.is_file():
                 z.write(f, f.relative_to(REPO).as_posix())
-    print(f"Ready to publish: {REPO} (also zipped as {OUT / 'coin_model.zip'}): model.onnx, labels.json, README.md, {len(examples)} examples")
+    print(f"Ready to publish: {REPO} (also zipped as {OUT / 'coin_model.zip'}): README.md and {MODEL_FOLDER}/ "
+          f"with model.onnx, labels.json, README.md and {len(examples)} examples")
 else:
     print("ONNX is not available, so model.onnx was not written. best_model.pt and labels.json were saved.")
+""")
+
+code(r"""
+# ---- Optional: publish to Hugging Face from here (set UPLOAD_TO_HF = True in the settings cell) ----
+def hf_token():
+    if os.environ.get("HF_TOKEN"):
+        return os.environ["HF_TOKEN"]
+    for getter in ("kaggle", "colab"):
+        try:
+            if getter == "kaggle":
+                from kaggle_secrets import UserSecretsClient
+                return UserSecretsClient().get_secret("HF_TOKEN")
+            from google.colab import userdata
+            return userdata.get("HF_TOKEN")
+        except Exception:
+            pass
+    return None
+
+if not UPLOAD_TO_HF:
+    print("Upload skipped (UPLOAD_TO_HF = False). Download coin_model.zip and upload it by hand, as in Next steps.")
+elif DEMO:
+    print("Upload skipped: this is a demo model.")
+elif not (DEST / "model.onnx").is_file():
+    print("Upload skipped: model.onnx was not exported.")
+elif not hf_token():
+    print("Upload skipped: no secret named HF_TOKEN. Kaggle: Add-ons -> Secrets; Colab: the key icon. Use a token with write access.")
+else:
+    try:
+        from huggingface_hub import HfApi
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub"], check=False)
+        from huggingface_hub import HfApi
+    api = HfApi(token=hf_token())
+    api.create_repo(HF_REPO_ID, repo_type="model", exist_ok=True)
+    api.upload_folder(folder_path=str(REPO), repo_id=HF_REPO_ID, repo_type="model",
+                      commit_message=f"{MODEL_FOLDER}: {MODEL_NAME}, macro-F1 {results['macro_f1']:.3f}")
+    print(f"Uploaded to https://huggingface.co/{HF_REPO_ID}/tree/main/{MODEL_FOLDER}. The web page {PAGE_URL}#{MODEL_FOLDER} now uses it.")
 """)
 
 code(r"""
@@ -705,12 +833,14 @@ for p in sorted(OUT.iterdir()):
 
 md(r"""
 ## Next steps
-1. Download `coin_model.zip` from the *Output* panel and unzip it: `model.onnx`, `labels.json`, `README.md` and `examples/`.
-2. On Hugging Face, create a free **model** repository (not a Space), for example `bengal-coin-classifier`, and upload those
-   files and the `examples` folder. The model card (`README.md`) already contains your test results.
-3. The web page `classify.html` of the atlas loads the model from that repository. If you used another name, change `model`
-   in the atlas's `data/links.js`.
+1. Download `coin_model.zip` from the *Output* panel and unzip it: a `README.md` and a folder named after the collection
+   (for example `bengal-sultanate/`) with `model.onnx`, `labels.json`, `README.md` and `examples/`.
+2. On Hugging Face, open your free **model** repository (not a Space), for example `bengal-coin-classifier`, and upload the
+   `README.md` and the whole collection folder (drag the folder in, so that its name is kept). Or set `UPLOAD_TO_HF = True`.
+3. The web page `classify.html#<collection>` of the atlas loads the model from that folder. If your repository has another
+   name, change `model` in the atlas's `data/links.js`.
 4. Report the numbers from `metrics.json` together with `splits.csv`, so that others can reproduce the split.
+5. Change `COLLECTION` and run again for the next dataset.
 
 To compare models, change `MODEL_NAME` (for example `convnext_tiny.fb_in22k_ft_in1k` or `mobilenetv3_large_100.ra_in1k`) and re-run.
 To classify at a coarser level, set `LABEL_DEPTH = 1` (tradition or region).

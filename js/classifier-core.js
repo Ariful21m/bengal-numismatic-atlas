@@ -139,12 +139,39 @@
   }
 
   /** Labels shown to people: the last folder name, made unique when two classes share it. */
+  /** The three published collections; each has its own model folder in the Hugging Face repository. */
+  const COLLECTIONS = [
+    { id: "ancient-bengal", name: "Ancient Bengal", span: "5th c. BCE – 10th c. CE", dataset: "ancient_bengal" },
+    { id: "bengal-sultanate", name: "Bengal Sultanate", span: "c. 1203 – 1576 CE", dataset: "sultanate" },
+    { id: "ne-india", name: "North-East India", span: "9th c. – 1947", dataset: "ne_india" },
+  ];
+
+  /** The collection named in a URL hash such as "#bengal-sultanate", else the first one. */
+  function collectionFromHash(hash) {
+    const id = String(hash || "").replace(/^#/, "").trim().toLowerCase();
+    return COLLECTIONS.find((c) => c.id === id) || COLLECTIONS[0];
+  }
+
+  /** Folder names as people read them: "6. Habshi , Sur_and Afghan" -> "Habshi, Sur and Afghan". */
+  function cleanName(s) {
+    return String(s).replace(/_/g, " ").replace(/^\s*\d+\.\s+/, "").replace(/\s+,/g, ",").replace(/\s{2,}/g, " ").trim();
+  }
+
+  function groupsOf(meta) {
+    return meta.groups || meta.classes.map((c) => (c.includes("/") ? c.split("/")[0] : "all"));
+  }
+
   function displayLabels(meta) {
-    const names = (meta.display_names || meta.classes.map((c) => c.split("/").pop())).slice();
-    const groups = meta.groups || meta.classes.map((c) => (c.includes("/") ? c.split("/")[0] : "all"));
+    const names = (meta.display_names || meta.classes.map((c) => c.split("/").pop())).map(cleanName);
+    const groups = groupsOf(meta);
     const counts = {};
     names.forEach((n) => (counts[n] = (counts[n] || 0) + 1));
-    return names.map((n, i) => (counts[n] > 1 ? `${n} (${groups[i].replace(/_/g, " ")})` : n));
+    return names.map((n, i) => (counts[n] > 1 ? `${n} (${cleanName(groups[i])})` : n));
+  }
+
+  /** The folders above a class, for a sub-line: "Samatata/Type 1 - Kushan copies/SAM1D" -> "Samatata › Type 1 - Kushan copies". */
+  function classPath(label) {
+    return String(label).split("/").slice(0, -1).map(cleanName).join(" › ");
   }
 
   function topK(probs, k) {
@@ -154,7 +181,7 @@
   function groupProbabilities(probs, groups) {
     const out = {};
     groups.forEach((g, i) => {
-      const key = g.replace(/_/g, " ");
+      const key = cleanName(g);
       out[key] = (out[key] || 0) + probs[i];
     });
     return Object.entries(out).sort((a, b) => b[1] - a[1]);
@@ -183,5 +210,6 @@
     return problems;
   }
 
-  return { coefficients, resizeBicubicRGB, toTensor, displayLabels, topK, groupProbabilities, confidenceNote, validateMeta };
+  return { coefficients, resizeBicubicRGB, toTensor, COLLECTIONS, collectionFromHash, cleanName, groupsOf, displayLabels, classPath,
+    topK, groupProbabilities, confidenceNote, validateMeta };
 });

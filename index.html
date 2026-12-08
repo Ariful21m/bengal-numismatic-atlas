@@ -69,12 +69,12 @@
     <section id="kit" class="wrap" aria-labelledby="kit-h">
       <div class="section-head">
         <h2 id="kit-h">Classifier kit</h2>
-        <p>Train a coin classifier for either dataset without writing code, and let anyone use it in their browser.</p>
+        <p>Train a coin classifier for each of the three datasets without writing code, and let anyone use it in their browser.</p>
       </div>
       <ol class="steps">
         <li>
           <h3>Train on Kaggle</h3>
-          <p>The notebook finds the class folders itself, groups near-duplicate photos so that no coin appears in both training and test sets, fine-tunes a pretrained network, and reports macro-F1, a confusion matrix and calibration.</p>
+          <p>Pick a collection and the notebook downloads it from Mendeley Data, finds the class folders itself, groups near-duplicate photos so that no coin appears in both training and test sets, fine-tunes a pretrained network, and reports macro-F1, a confusion matrix and calibration.</p>
         </li>
         <li>
           <h3>Calibrate and export</h3>
@@ -82,7 +82,7 @@
         </li>
         <li>
           <h3>Classify in the browser</h3>
-          <p>The model is stored in a free Hugging Face model repository. The <a href="classify.html">classifier page</a> runs it on the visitor's own device: no server, and the photo is never uploaded.</p>
+          <p>Each collection's model is stored in its own folder of a free Hugging Face model repository. The <a href="classify.html">classifier page</a> runs it on the visitor's own device: no server, and the photo is never uploaded.</p>
         </li>
       </ol>
       <p class="buttons" id="kit-buttons"></p>

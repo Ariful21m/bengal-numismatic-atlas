@@ -37,6 +37,9 @@ test("dataset numbers match the published articles", () => {
   assert.equal(n.images, 2147); assert.equal(n.classes, 51);
   assert.equal(a.doi, "10.1016/j.dib.2026.113117");
   assert.equal(n.doi, "10.1016/j.dib.2026.112813");
+  const s = W.ATLAS_DATASETS.sultanate;
+  assert.equal(s.images, 6947); assert.equal(s.classes, 53); assert.equal(s.groups.length, 8);
+  assert.equal(s.dataDoi, "10.17632/csfzn53hyb.1");
 });
 
 test("timeline lanes never overlap within a group", () => {
@@ -65,4 +68,28 @@ test("every link is https and every dataset link resolves to its record", () => 
   for (const d of Object.values(W.ATLAS_DATASETS)) {
     if (d.data) assert.match(d.data, /^https:\/\/data\.mendeley\.com\/datasets\//);
   }
+});
+
+test("classifier page: one model folder per published dataset, chosen by the URL hash", () => {
+  const K = require("../js/classifier-core.js");
+  assert.deepEqual(K.COLLECTIONS.map((c) => c.id), ["ancient-bengal", "bengal-sultanate", "ne-india"]);
+  for (const c of K.COLLECTIONS) assert.ok(c.dataset in W.ATLAS_DATASETS && W.ATLAS_DATASETS[c.dataset].data, c.id);
+  assert.equal(K.collectionFromHash("#bengal-sultanate").id, "bengal-sultanate");
+  assert.equal(K.collectionFromHash("#NE-India").id, "ne-india");
+  assert.equal(K.collectionFromHash("").id, "ancient-bengal");
+  assert.equal(K.collectionFromHash("#t=samatata").id, "ancient-bengal");
+});
+
+test("classifier page: folder names are shown as people read them", () => {
+  const K = require("../js/classifier-core.js");
+  assert.equal(K.cleanName("6. Habshi , Sur and Afghan (1487-1563)"), "Habshi, Sur and Afghan (1487-1563)");
+  assert.equal(K.cleanName("Minor_Kings"), "Minor Kings");
+  assert.equal(K.cleanName("SAM1A.1-1A.5"), "SAM1A.1-1A.5");
+  assert.equal(K.classPath("1. Early Khalji & Delhi-appointed Governors (1203-1287)/Mohammad Bin Sham"),
+    "Early Khalji & Delhi-appointed Governors (1203-1287)");
+  const meta = { classes: ["3. Ilyas Shahi Dynasty (1345-1414)/Sikandar Shah", "Minor Sultan", "Ahom/Sikandar Shah"],
+    groups: ["3. Ilyas Shahi Dynasty (1345-1414)", "Minor Sultan", "Ahom"] };
+  assert.deepEqual(K.displayLabels(meta), ["Sikandar Shah (Ilyas Shahi Dynasty (1345-1414))", "Minor Sultan", "Sikandar Shah (Ahom)"]);
+  assert.deepEqual(K.groupProbabilities([0.5, 0.3, 0.2], meta.groups).map((g) => g[0]),
+    ["Ilyas Shahi Dynasty (1345-1414)", "Minor Sultan", "Ahom"]);
 });

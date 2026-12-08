@@ -7,8 +7,8 @@ authors:
     given-names: Ariful
     affiliation: "International University of Business Agriculture and Technology (IUBAT)"
     orcid: "https://orcid.org/0009-0003-0981-9522"
-version: 0.1.0
-date-released: "2026-12-08"
+version: 0.2.0
+date-released: "2026-12-09"
 license: MIT
 repository-code: "https://github.com/Ariful21m/bengal-numismatic-atlas"
 url: "https://ariful21m.github.io/bengal-numismatic-atlas/"
@@ -46,3 +46,16 @@ references:
     volume: 66
     year: 2026
     doi: "10.1016/j.dib.2026.112813"
+  - type: dataset
+    title: "Bengal Sultanate Coin Dataset"
+    authors:
+      - family-names: Al Mamoon
+        given-names: Ishtiak
+      - family-names: Islam
+        given-names: Ariful
+    publisher:
+      name: "Mendeley Data"
+    version: "1"
+    year: 2026
+    license: CC-BY-4.0
+    doi: "10.17632/csfzn53hyb.1"

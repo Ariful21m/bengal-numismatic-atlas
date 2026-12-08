@@ -185,7 +185,7 @@
       const parts = [];
       if (t.dataset.classes) parts.push(`${t.dataset.classes} classes`);
       if (t.dataset.images) parts.push(`${t.dataset.images.toLocaleString()} images`);
-      const where = d.doi ? `<a href="#ds-${t.dataset.id}">${esc(shortTitle(t.dataset.id))}</a>` : esc(shortTitle(t.dataset.id));
+      const where = d.data ? `<a href="#ds-${t.dataset.id}">${esc(shortTitle(t.dataset.id))}</a>` : esc(shortTitle(t.dataset.id));
       ds = `<div class="ds"><b>In the data:</b> ${parts.length ? esc(parts.join(", ")) + " in the " : "the "}${where}${t.dataset.note ? ` <span class="muted">(${esc(t.dataset.note)})</span>` : ""}.</div>`;
     }
     box.innerHTML = `
@@ -219,14 +219,24 @@
     box.innerHTML = "";
     for (const [id, d] of Object.entries(D)) {
       const card = el("article", { class: "card", id: `ds-${id}` });
-      if (!d.doi) {
+      if (!d.data) {
         card.innerHTML = `<h3>${esc(d.title)}</h3><p class="meta">${esc(d.authors)} · ${esc(d.journal)}</p>
-          <p class="pending">Images, classes and links will appear here when the article is published.</p>`;
+          <p class="pending">Images, classes and links will appear here when the dataset is published.</p>`;
         box.appendChild(card);
         continue;
       }
-      const max = Math.max(...d.groups.map((g) => g[1]));
-      const color = id === "ne_india" ? COLORS["North-East India"] : COLORS["Ancient Bengal"];
+      const counted = d.groups.every((g) => typeof g[1] === "number");
+      const max = counted ? Math.max(...d.groups.map((g) => g[1])) : 1;
+      const color = { ne_india: COLORS["North-East India"], sultanate: COLORS["Bengal Sultanate"] }[id] || COLORS["Ancient Bengal"];
+      const groupsHtml = counted
+        ? `<div class="bars" role="table" aria-label="Composition by ${esc(d.groupUnit)}">
+          <div class="muted" style="font-size:12.5px;margin-bottom:4px">${esc(d.groupLabel || (d.groupUnit === "classes" ? "Classes per tradition" : "Images per region"))}</div>
+          ${d.groups.map(([n, v]) => `<div class="bar-row" role="row"><span role="cell">${esc(n)}</span>
+            <span class="bar-track" role="presentation"><span class="bar-fill" style="display:block;width:${(100 * v / max).toFixed(1)}%;background:${color}"></span></span>
+            <span class="n" role="cell">${v.toLocaleString()}</span></div>`).join("")}
+        </div>`
+        : `<div class="muted" style="font-size:12.5px;margin-bottom:6px">${d.groups.length} groups</div>
+          <ul class="group-list">${d.groups.map(([n]) => `<li style="border-left:3px solid ${color}">${esc(n)}</li>`).join("")}</ul>`;
       card.innerHTML = `
         <h3>${esc(d.title)}</h3>
         <p class="meta">${esc(d.authors)} · <i>${esc(d.journal)}</i></p>
@@ -235,17 +245,13 @@
           <div class="stat"><b>${d.classes}</b><span>classes</span></div>
           <div class="stat"><b>512²</b><span>px, TIFF</span></div>
         </div>
-        <div class="bars" role="table" aria-label="Composition by ${esc(d.groupUnit)}">
-          <div class="muted" style="font-size:12.5px;margin-bottom:4px">${d.groupUnit === "classes" ? "Classes per tradition" : "Images per region"}</div>
-          ${d.groups.map(([n, v]) => `<div class="bar-row" role="row"><span role="cell">${esc(n)}</span>
-            <span class="bar-track" role="presentation"><span class="bar-fill" style="display:block;width:${(100 * v / max).toFixed(1)}%;background:${color}"></span></span>
-            <span class="n" role="cell">${v.toLocaleString()}</span></div>`).join("")}
-        </div>
+        ${groupsHtml}
         <p class="meta">Span: ${esc(d.span)} · Licence: ${esc(d.licence)}</p>
         ${d.note ? `<p class="note">${esc(d.note)}</p>` : ""}
         <div class="links">
-          <a class="btn primary" href="https://doi.org/${esc(d.doi)}" target="_blank" rel="noopener">Article</a>
-          <a class="btn" href="${esc(d.data)}" target="_blank" rel="noopener">Images on Mendeley Data</a>
+          ${d.doi ? `<a class="btn primary" href="https://doi.org/${esc(d.doi)}" target="_blank" rel="noopener">Article</a>` : ""}
+          <a class="btn${d.doi ? "" : " primary"}" href="${esc(d.data)}" target="_blank" rel="noopener">Images on Mendeley Data</a>
+          <a class="btn" href="classify.html#${esc({ ancient_bengal: "ancient-bengal", ne_india: "ne-india", sultanate: "bengal-sultanate" }[id] || "")}">Classify a coin</a>
         </div>`;
       box.appendChild(card);
     }
@@ -261,9 +267,9 @@
     ];
     box.innerHTML = items.filter((i) => i[0]).map(([u, label, cls]) =>
       `<a class="btn ${cls}" href="${esc(u)}"${u.startsWith("http") ? ' target="_blank" rel="noopener"' : ""}>${esc(label)}</a>`).join("");
-    // Show the "Model files" button only once the model has been published.
+    // Show the "Model files" button only once a model has been published (the notebook writes the front-page README.md).
     if (LINKS.model && LINKS.modelPage && window.fetch) {
-      fetch(LINKS.model + "labels.json", { method: "HEAD" }).then((r) => {
+      fetch(LINKS.model + "README.md", { method: "HEAD" }).then((r) => {
         if (r.ok) box.insertAdjacentHTML("beforeend", `<a class="btn" href="${esc(LINKS.modelPage)}" target="_blank" rel="noopener">Model files</a>`);
       }).catch(() => {});
     }

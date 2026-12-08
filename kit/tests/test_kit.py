@@ -38,6 +38,7 @@ def test_notebook_matches_builder(tmp_path):
         'OUT = HERE / "bengal_coin_classifier.ipynb"', f'OUT = Path(r"{tmp_path / "nb.ipynb"}")')
     script = tmp_path / "build.py"
     script.write_text(code, encoding="utf-8")
+    shutil.copy(KIT / "mendeley_download.py", tmp_path / "mendeley_download.py")
     subprocess.run([sys.executable, str(script)], check=True, capture_output=True)
     fresh = nbformat.read(tmp_path / "nb.ipynb", as_version=4)
     committed = nbformat.read(NOTEBOOK, as_version=4)
@@ -49,37 +50,48 @@ def test_runs_without_errors_and_writes_outputs(run):
     assert not errors
     for name in ["model.onnx", "labels.json", "metrics.json", "splits.csv", "classification_report.csv",
                  "confusion_matrix.png", "reliability.png", "samples.png", "learning_curves.png", "coin_model.zip", "best_model.pt",
-                 "hf_model_repo/model.onnx", "hf_model_repo/labels.json", "hf_model_repo/README.md"]:
+                 "hf_model_repo/README.md", "hf_model_repo/demo/model.onnx", "hf_model_repo/demo/labels.json", "hf_model_repo/demo/README.md"]:
         assert (run["out"] / name).is_file(), name
     assert "DEMO MODE" in run["text"]
     assert "ONNX Runtime matches PyTorch" in run["text"]
 
 
 def test_model_repository_folder(run):
-    """hf_model_repo/ holds what the web page loads: model, labels with examples, a model card with real numbers."""
+    """hf_model_repo/ holds what the web page loads: a front page, and per collection the model, labels with examples and a model card."""
     import zipfile
 
     repo = run["out"] / "hf_model_repo"
-    meta = json.loads((repo / "labels.json").read_text())
+    folder = repo / "demo"
+    meta = json.loads((folder / "labels.json").read_text())
+    assert meta["collection"] == "demo"
     assert len(meta["examples"]) == 6
     for e in meta["examples"]:
-        assert (repo / e["file"]).is_file() and e["label"] in meta["classes"]
+        assert (folder / e["file"]).is_file() and e["label"] in meta["classes"]
     assert len({e["label"] for e in meta["examples"]}) == 6          # one per class
-    card = (repo / "README.md").read_text()
-    assert card.startswith("---\nlicense: cc-by-4.0") and "pipeline_tag: image-classification" in card
+    front = (repo / "README.md").read_text()
+    assert front.startswith("---\nlicense: cc-by-4.0") and "pipeline_tag: image-classification" in front
+    for k in ["ancient-bengal", "bengal-sultanate", "ne-india"]:
+        assert f"tree/main/{k})" in front and f"classify.html#{k}" in front
+    card = (folder / "README.md").read_text()
     m = json.loads((run["out"] / "metrics.json").read_text())
-    assert f"| Macro-F1 | {m['macro_f1']:.3f} |" in card
+    assert f"| Macro-F1 | {m['macro_f1']:.3f} |" in card and "classify.html#demo" in card
     names = set(zipfile.ZipFile(run["out"] / "coin_model.zip").namelist())
-    assert {"model.onnx", "labels.json", "README.md", "examples/example_1.jpg"} <= names
-    assert (repo / "model.onnx").read_bytes() == (run["out"] / "model.onnx").read_bytes()
+    assert {"README.md", "demo/model.onnx", "demo/labels.json", "demo/README.md", "demo/examples/example_1.jpg"} <= names
+    assert (folder / "model.onnx").read_bytes() == (run["out"] / "model.onnx").read_bytes()
+    assert "Upload skipped (UPLOAD_TO_HF = False)" in run["text"]
 
 
 def test_classes_found_at_any_depth_and_sides_merged(run):
-    labels = json.loads((run["out"] / "labels.json").read_text())["classes"]
+    meta = json.loads((run["out"] / "labels.json").read_text())
+    labels = meta["classes"]
     assert "Kingdom_C/Dynasty_X/King_6" in labels          # three levels deep
     assert "Kingdom_C/King_7" in labels                     # obverse/reverse folders merged
     assert not any(l.endswith(("obverse", "reverse")) for l in labels)
-    assert len(labels) == 7
+    assert len(labels) == 8                                 # the image in "Copyright Information" is not a class
+    group = dict(zip(labels, meta["groups"]))
+    assert group["Minor_Kings"] == "Minor_Kings"            # a class at the top level is its own group (like "Minor Sultan")
+    assert group["Kingdom_C/Dynasty_X/King_6"] == "Kingdom_C"
+    assert not any("Data Files" in l or "Copyright" in l for l in labels)
 
 
 def test_duplicates_grouped_and_never_split(run):
@@ -162,7 +174,7 @@ def test_space_page_with_and_without_model(run, tmp_path):
     assert app.PREDICTOR is not None and app.LOAD_ERROR is None
     img = Image.open(pd.read_csv(run["out"] / "splits.csv").path.iloc[0])
     top, groups, note = app.classify(img)
-    assert len(top) == 5 and set(groups) == {"Kingdom A", "Kingdom B", "Kingdom C"} and note
+    assert len(top) == 5 and set(groups) == {"Kingdom A", "Kingdom B", "Kingdom C", "Minor Kings"} and note
     assert app.classify(None)[2].startswith("Upload")
     assert "Test macro-F1" in app.results_table(app.PREDICTOR.meta)
 
@@ -234,3 +246,74 @@ def test_web_page_resize_matches_pillow(tmp_path):
         ref = np.asarray(Image.open(tmp_path / f"ref{i}.png"))
         got = np.fromfile(tmp_path / f"js{i}.raw", np.uint8).reshape(s, s, 3)
         assert np.array_equal(ref, got), (w, h, s)
+
+
+class _Resp:
+    def __init__(self, status=200, payload=None, body=b"", links=None):
+        self.status_code, self._payload, self._body, self.links = status, payload, body, links or {}
+    def json(self):
+        return self._payload
+    def iter_content(self, n):
+        yield self._body
+
+
+class _FakeMendeley:
+    """Serves a small dataset shaped like the real ones: Data Files/<group>/<class>, plus Copyright and Annotation folders."""
+    API = "https://data.mendeley.com/public-api/datasets/abc"
+
+    def __init__(self):
+        self.folders = [
+            {"id": "d", "name": "Data Files", "parent_id": None},
+            {"id": "g1", "name": "1. Early Kings (1203-1287)", "parent_id": "d"},
+            {"id": "c1", "name": "King A (AD 1210-1213)", "parent_id": "g1"},
+            {"id": "m", "name": "Minor Sultan", "parent_id": "d"},
+            {"id": "cp", "name": "Copyright Information ", "parent_id": None},
+            {"id": "an", "name": "Annotation files", "parent_id": None},
+        ]
+        self.files = {"c1": [("a1.tiff", b"x" * 10), ("a2.tiff", b"y" * 12)], "m": [("m1.tiff", b"z" * 7)],
+                      "cp": [("licence.pdf", b"p")], "an": [("labels.csv", b"c")], "root": [("README.md", b"r")]}
+        self.calls = []
+
+    def get(self, url, timeout=None, stream=False):
+        self.calls.append(url)
+        if url == f"{self.API}/folders/1":
+            return _Resp(payload=self.folders)
+        if url.startswith(f"{self.API}/files?folder_id="):
+            fid = url.split("folder_id=")[1].split("&")[0]
+            items = [{"filename": n, "size": len(b), "content_details": {"download_url": f"https://dl/{fid}/{n}", "size": len(b)}}
+                     for n, b in self.files.get(fid, [])]
+            if fid == "c1" and "page=2" not in url:      # first page of two
+                return _Resp(payload=items[:1], links={"next": {"url": url + "&page=2"}})
+            return _Resp(payload=items[1:] if fid == "c1" else items)
+        if url.startswith("https://dl/"):
+            fid, name = url[len("https://dl/"):].split("/")
+            return _Resp(body=dict(self.files[fid])[name])
+        return _Resp(status=404)
+
+
+def test_mendeley_download_keeps_folders_and_skips_extras(tmp_path):
+    sys.path.insert(0, str(KIT))
+    try:
+        from mendeley_download import mendeley_download, mendeley_listing
+    finally:
+        sys.path.remove(str(KIT))
+    fake = _FakeMendeley()
+    listing = mendeley_listing(fake, "abc", 1)
+    assert sorted(f["path"] for f in listing) == ["Data Files/1. Early Kings (1203-1287)/King A (AD 1210-1213)/a1.tiff",
+                                                  "Data Files/1. Early Kings (1203-1287)/King A (AD 1210-1213)/a2.tiff",
+                                                  "Data Files/Minor Sultan/m1.tiff"]          # both pages; no copyright, annotation or README
+    root = mendeley_download("abc", 1, tmp_path / "dl", session=fake, workers=2, log=lambda *a: None)
+    assert root == tmp_path / "dl" / "Data Files"
+    assert (root / "Minor Sultan" / "m1.tiff").read_bytes() == b"z" * 7
+    assert not list(tmp_path.rglob("*.part"))
+    n = len(fake.calls)
+    mendeley_download("abc", 1, tmp_path / "dl", session=fake, workers=2, log=lambda *a: None)
+    assert not any(u.startswith("https://dl/") for u in fake.calls[n:])   # second run: nothing downloaded again
+    everything = mendeley_listing(fake, "abc", 1, data_only=False)
+    assert {"README.md", "Copyright Information/licence.pdf"} <= {f["path"] for f in everything}
+
+
+def test_notebook_embeds_the_tested_download_code():
+    src = "\n".join(c.source for c in nbformat.read(NOTEBOOK, as_version=4).cells if c.cell_type == "code")
+    assert "def mendeley_listing(" in src and "def mendeley_download(" in src
+    assert '"bengal-sultanate"' in src and '("csfzn53hyb", 1)' in src and '("275grzntd3", 3)' in src
