@@ -146,6 +146,16 @@
     { id: "ne-india", name: "North-East India", span: "9th c. – 1947", dataset: "ne_india" },
   ];
 
+  /**
+   * The Kaggle notebook URL for a collection. links.kaggle is either one URL for every collection
+   * or an object with one URL per collection id; "" or a missing entry means none.
+   */
+  function kaggleUrl(links, id) {
+    const k = links && links.kaggle;
+    const u = typeof k === "string" ? k : (k && typeof k === "object" ? k[id] : "");
+    return typeof u === "string" && /^https:\/\//.test(u.trim()) ? u.trim() : "";
+  }
+
   /** The collection named in a URL hash such as "#bengal-sultanate", else the first one. */
   function collectionFromHash(hash) {
     const id = String(hash || "").replace(/^#/, "").trim().toLowerCase();
@@ -187,10 +197,20 @@
     return Object.entries(out).sort((a, b) => b[1] - a[1]);
   }
 
-  function confidenceNote(p1, label) {
-    const pct = Math.round(p1 * 100);
-    if (p1 >= 0.8) return { level: "high", text: `Confident: ${label} (${pct}%).` };
-    if (p1 >= 0.5) return { level: "medium", text: `Probably ${label} (${pct}%); check the runners-up.` };
+  /**
+   * What to tell the visitor. The tradition, region or period is read first: coins of one group look alike, and the
+   * exact type or ruler depends on small inscription details, so the type is "confident" only when it really is.
+   * p1/label: the top type; pg/group: the top group (optional).
+   */
+  function confidenceNote(p1, label, pg, group) {
+    const pct = (p) => Math.round(p * 100);
+    if (p1 >= 0.8) return { level: "high", text: `Confident: ${label} (${pct(p1)}%).` };
+    if (group && pg >= 0.8) {
+      return p1 >= 0.5
+        ? { level: "medium", text: `${group} (${pct(pg)}%), probably ${label} (${pct(p1)}%). Check the inscription against the runners-up.` }
+        : { level: "medium", text: `${group} (${pct(pg)}%). The exact type is uncertain: compare the inscription with the candidates below.` };
+    }
+    if (p1 >= 0.5) return { level: "medium", text: `Probably ${label} (${pct(p1)}%); check the runners-up.` };
     return {
       level: "low",
       text: "Low confidence. The coin may be worn, photographed unlike the training images, or of a type the model was not trained on.",
@@ -210,6 +230,6 @@
     return problems;
   }
 
-  return { coefficients, resizeBicubicRGB, toTensor, COLLECTIONS, collectionFromHash, cleanName, groupsOf, displayLabels, classPath,
+  return { coefficients, resizeBicubicRGB, toTensor, COLLECTIONS, collectionFromHash, kaggleUrl, cleanName, groupsOf, displayLabels, classPath,
     topK, groupProbabilities, confidenceNote, validateMeta };
 });

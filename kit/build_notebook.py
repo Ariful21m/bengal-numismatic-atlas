@@ -49,8 +49,9 @@ This notebook trains an image classifier for one of three coin collections, or a
 1. In the settings cell below, set `COLLECTION`.
 2. *Settings* → Accelerator **GPU T4 x2** or **P100**, and Internet **on**. With Internet on and no dataset attached,
    the notebook downloads the images from Mendeley Data by itself (a few minutes; 5.5 GB for the Sultanate set).
-   Alternatively, attach the dataset with *Add Input*.
-3. *Run All*. About 15–40 minutes on a GPU. The results are in `/kaggle/working/coin_model/`.
+   Alternatively, attach the dataset with *Add Input*. If neither works, the notebook stops with a message saying what to do;
+   it never trains on synthetic coins unless you ask for that.
+3. *Run All*. About 25–70 minutes on a GPU, depending on the collection. The results are in `/kaggle/working/coin_model/`.
 4. Repeat with the next `COLLECTION`. Each model goes into its own folder of the same Hugging Face repository.
 
 To see every step work first, set `DEMO = True`: the notebook then runs on a small set of synthetic coins.
@@ -63,11 +64,13 @@ import os
 COLLECTION = "ancient-bengal"   # "ancient-bengal", "bengal-sultanate" or "ne-india"; None = your own dataset (set DATA_ROOT)
 DATA_ROOT = None        # None = find the images under /kaggle/input, or else download them from Mendeley Data
 DOWNLOAD_FROM_MENDELEY = True   # needs Internet on
+ZIP_URL = None          # optional: a "Download All" link copied from chrome://downloads (chain icon). It works for 5 minutes,
+                        # so paste it and start the run straight away; a finished download is reused by later runs in the session.
 LABEL_DEPTH = None      # None = one class per leaf folder; 1 = top-level folder only (e.g. region), 2 = two levels, ...
 MODEL_NAME = "efficientnet_b0.ra_in1k"  # any timm model; small and fast in a browser (about 16 MB).
                                         # For the best accuracy try "convnext_tiny.fb_in22k_ft_in1k" (about 110 MB).
 PRETRAINED = True
-IMG_SIZE = 288
+IMG_SIZE = 448          # the photos are 512 px with both faces side by side: inscriptions need the detail
 BATCH_SIZE = 32
 EPOCHS = 25
 LR = 2e-4
@@ -77,7 +80,7 @@ PATIENCE = 6            # stop after this many epochs without a better validatio
 TEST_FRAC = 0.15
 VAL_FRAC = 0.15
 MIN_IMAGES = 3          # classes with fewer images are left out (and listed)
-DUP_THRESHOLD = 0.95    # correlation of high-pass 64x64 thumbnails above which two photos count as the same coin
+DUP_THRESHOLD = 0.90    # correlation of the coins' high-pass insides (64x64) above which two photos count as the same coin
 SEED = 42
 NUM_WORKERS = 2
 OUT_DIR = "/kaggle/working/coin_model" if os.path.isdir("/kaggle/working") else "coin_model"
@@ -93,16 +96,19 @@ UPLOAD_TO_HF = False    # True = upload the model at the end; needs a secret nam
 
 COLLECTIONS = {
     "ancient-bengal": {
-        "name": "Ancient Bengal coins", "mendeley": ("hpcxjy2z4v", 1), "match": ["ancient", "hpcxjy2z4v", "samatata", "harikela"],
+        "name": "Ancient Bengal coins", "mendeley": ("hpcxjy2z4v", 1), "doi": "10.17632/hpcxjy2z4v.1", "classes": 52,
+        "match": ["ancient", "hpcxjy2z4v", "samatata", "harikela", "janapada"],
         "citation": "Al Mamoon IA, Islam A, Laisa WH, et al. (2026). Ancient Bengal numismatic dataset of Vanga Janapada, Gauda, "
                     "Samatata, and Harikela coinage. Data in Brief 68, 113117. doi:10.1016/j.dib.2026.113117. "
                     "Images: Mendeley Data, doi:10.17632/hpcxjy2z4v.1 (CC BY 4.0)"},
     "bengal-sultanate": {
-        "name": "Bengal Sultanate coins", "mendeley": ("csfzn53hyb", 1), "match": ["sultan", "csfzn53hyb"],
+        "name": "Bengal Sultanate coins", "mendeley": ("csfzn53hyb", 1), "doi": "10.17632/csfzn53hyb.1", "classes": 53,
+        "match": ["sultan", "csfzn53hyb", "ilyas shahi", "husain shahi"],
         "citation": "Al Mamoon IA, Islam A (2026). Bengal Sultanate Coin Dataset. Mendeley Data, version 1. "
                     "doi:10.17632/csfzn53hyb.1 (CC BY 4.0)"},
     "ne-india": {
-        "name": "North-Eastern Indian coins", "mendeley": ("275grzntd3", 3), "match": ["north", "eastern", "ne-india", "275grzntd3", "assam", "tripura"],
+        "name": "North-Eastern Indian coins", "mendeley": ("275grzntd3", 3), "doi": "10.17632/275grzntd3.3", "classes": 51,
+        "match": ["north-eastern", "north eastern", "northeast", "ne-india", "275grzntd3", "tripura", "koch bihar", "jaintiapur", "ahom"],
         "citation": "Al Mamoon IA, Kabir S, Islam A, et al. (2026). A novel dataset of North-Eastern Indian coins for machine "
                     "learning-based classification. Data in Brief 66, 112813. doi:10.1016/j.dib.2026.112813. "
                     "Images: Mendeley Data, doi:10.17632/275grzntd3.3 (CC BY 4.0)"},
@@ -156,6 +162,7 @@ from sklearn.metrics import accuracy_score, balanced_accuracy_score, classificat
 from sklearn.model_selection import StratifiedGroupKFold
 
 warnings.filterwarnings("ignore", message="The least populated class")
+warnings.filterwarnings("ignore", message=r"Detected call of `lr_scheduler.step\(\)` before")   # harmless with mixed precision
 OKABE_ITO = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#000000"]
 plt.rcParams.update({"figure.dpi": 110, "font.size": 9, "axes.spines.top": False, "axes.spines.right": False})
 
@@ -207,6 +214,9 @@ def make_demo_coins(root, n_per_class=24, size=96, seed=0):
                 d.line([tuple(c), (c[0] + 0.8 * r * np.cos(a), c[1] + 0.8 * r * np.sin(a))], fill=(80, 60, 30), width=2)
             pts = [(c[0] + 0.35 * r * np.cos(rot + 2 * np.pi * j / sides), c[1] + 0.35 * r * np.sin(rot + 2 * np.pi * j / sides)) for j in range(sides)]
             d.polygon(pts, outline=(60, 40, 20), width=2)
+            for _ in range(3):   # wear marks: every coin is unique, even when its design is symmetric
+                m = c + rng.uniform(-0.6, 0.6, 2) * r
+                d.ellipse([m[0] - 3, m[1] - 3, m[0] + 3, m[1] + 3], fill=(70, 55, 30))
             a = np.asarray(im, np.float32) + rng.normal(0, 6, (size, size, 3))
             folder = root / cls
             if cls == "Kingdom_C/King_7":
@@ -219,6 +229,11 @@ def make_demo_coins(root, n_per_class=24, size=96, seed=0):
         src = sorted((root / cls).glob("*.tif"))[0]
         shutil.copy(src, root / cls / f"dup_exact_{ci}.tif"); planted.append((str(src), str(root / cls / f"dup_exact_{ci}.tif")))
         Image.open(src).rotate(90).save(root / cls / f"dup_rot_{ci}.tif"); planted.append((str(src), str(root / cls / f"dup_rot_{ci}.tif")))
+    # A re-cropped copy: the same photo placed off-centre in a larger frame.
+    src = sorted((root / classes[2]).glob("coin_*.tif"))[3]
+    im = Image.open(src); shifted = Image.new("RGB", (size + 16, size + 16), (238, 236, 230))
+    shifted.paste(im, (13, 4)); shifted.save(root / classes[2] / "dup_shifted.tif")
+    planted.append((str(src), str(root / classes[2] / "dup_shifted.tif")))
     src = sorted((root / classes[0]).glob("coin_*.tif"))[1]
     shutil.copy(src, root / classes[1] / "dup_wrong_class.tif"); planted.append((str(src), str(root / classes[1] / "dup_wrong_class.tif")))
     (top / "planted_duplicates.json").write_text(json.dumps(planted))
@@ -242,31 +257,64 @@ def class_dir(p):
         d = d.parent
     return d
 
-def find_data_root():
-    base = Path("/kaggle/input")
+def input_of(base, rel):
+    # Kaggle mounts an input at /kaggle/input/<slug>, or at /kaggle/input/datasets/<owner>/<slug>.
+    if rel[0] == "datasets" and len(rel) > 3:
+        return base.joinpath(*rel[:3])
+    if rel[0] in ("competitions", "models", "notebooks") and len(rel) > 2:
+        return base.joinpath(*rel[:2])
+    return base / rel[0]
+
+def attached_zip(base):
+    # An attached dataset that Kaggle kept as a zip: unpack it to a scratch folder (once) and use that.
+    zips = sorted(p for p in base.rglob("*") if p.suffix.lower() == ".zip" and p.is_file())
+    if INFO:
+        zips = [z for z in zips if any(w in str(z).lower() for w in INFO["match"])]
+    if not zips:
+        return None
+    if len(zips) > 1:
+        raise RuntimeError(f"Several attached zip files could be the data: {[str(z) for z in zips]}. Set DATA_ROOT.")
+    dest = Path(tempfile.gettempdir()) / f"unzipped_{zips[0].stem}"
+    if not (dest / ".unzipped").is_file():
+        print(f"Unpacking {zips[0]} ({zips[0].stat().st_size / 1e9:.1f} GB) ...")
+        unzip_safely(zips[0], dest)
+        (dest / ".unzipped").write_text(str(zips[0]))
+    return dest
+
+def find_data_root(base=Path("/kaggle/input")):
     if not base.is_dir():
         return None
-    counts = Counter()
+    counts, folders = Counter(), defaultdict(set)
     for p in base.rglob("*"):
-        if p.suffix.lower() in IMAGE_EXT:
-            rel = p.relative_to(base).parts
-            counts[base.joinpath(*rel[:2]) if len(rel) > 2 and rel[0] == "datasets" else base / rel[0]] += 1
-    if not counts:
-        return None
-    best, n = counts.most_common(1)[0]
-    if len(counts) > 1:
-        hits = [c for c in counts if any(k in str(c).lower() for k in INFO.get("match", []))]
-        if len(hits) == 1:
-            best = hits[0]
-            print(f"Several inputs hold images; using {best}, which matches COLLECTION = {COLLECTION!r}.")
-        else:
+        if p.suffix.lower() in IMAGE_EXT and p.is_file():
+            key = input_of(base, p.relative_to(base).parts)
+            counts[key] += 1
+            folders[key].add(str(p.parent).lower())
+    if not INFO:
+        if not counts:
+            return attached_zip(base)
+        best = counts.most_common(1)[0][0]
+        if len(counts) > 1:
             print("Several inputs hold images; using the largest. Set DATA_ROOT to choose:", {str(k): v for k, v in counts.items()})
-    return best
+        return best
+    # A collection was asked for: use the attached dataset whose name or folders match it (e.g. "Samatata", "Tripura").
+    hits = [k for k in counts if any(w in f for f in folders[k] for w in INFO["match"])]
+    if len(hits) == 1:
+        if len(counts) > 1:
+            print(f"Several inputs hold images; using {hits[0]}, which matches COLLECTION = {COLLECTION!r}.")
+        return hits[0]
+    found = {str(k): v for k, v in counts.items()}
+    if not hits:
+        unpacked = attached_zip(base)
+        if unpacked is None:
+            print(f"None of the attached datasets looks like {INFO['name']} ({found}); trying a download instead.")
+        return unpacked
+    raise RuntimeError(f"Several attached datasets look like {INFO['name']}: {found}. Set DATA_ROOT to the one to use.")
 
 def download_collection():
     dataset_id, version = INFO["mendeley"]
     base = Path("/kaggle/temp") if Path("/kaggle/temp").is_dir() else Path(tempfile.gettempdir())
-    return mendeley_download(dataset_id, version, base / f"mendeley_{dataset_id}_v{version}")
+    return mendeley_download(dataset_id, version, base / f"mendeley_{dataset_id}_v{version}", zip_url=ZIP_URL)
 
 if DATA_ROOT is None and DEMO is not True:
     DATA_ROOT = find_data_root()
@@ -274,8 +322,16 @@ if DATA_ROOT is None and DEMO is not True:
         try:
             DATA_ROOT = download_collection()
         except Exception as err:
-            print(f"Could not download {INFO['name']} from Mendeley Data ({err}).\n"
-                  "Is Internet on (Kaggle: Settings -> Internet)? Otherwise attach the dataset with Add Input.")
+            raise RuntimeError(
+                f"Could not download {INFO['name']} from Mendeley Data ({err}).\n"
+                f"Open https://doi.org/{INFO['doi']} in your browser and click 'Download All'. Then either paste the download's "
+                "link (chrome://downloads, chain icon) into ZIP_URL and run again within 5 minutes, or upload the zip to Kaggle "
+                "as a dataset (Create -> New Dataset), attach it with Add Input and run again."
+            ) from None
+    if INFO and (DATA_ROOT is None or not list_images(DATA_ROOT)):
+        # A collection was asked for: never fall back to synthetic coins without saying so.
+        raise RuntimeError(f"No images found for COLLECTION = {COLLECTION!r}. Attach the dataset with Add Input, "
+                           "or turn Internet on so the notebook can download it. To try the pipeline on synthetic coins, set DEMO = True.")
 if DEMO is None:
     DEMO = DATA_ROOT is None or not list_images(DATA_ROOT)
 if DEMO:
@@ -306,6 +362,9 @@ NESTED = any("/" in c for c in CLASSES)
 GROUP_OF = {c: c.split("/")[0] if "/" in c else (c if NESTED else "all") for c in CLASSES}
 df["group_name"] = df.label.map(GROUP_OF)
 print(f"Data root: {common}")
+if INFO and not DEMO and len(CLASSES) != INFO["classes"]:
+    print(f"Note: {INFO['name']} is described with {INFO['classes']} classes; the folders give {len(CLASSES)}. "
+          "Check the class list below (classes are the deepest folders that hold images).")
 print(f"{len(df)} images in {len(CLASSES)} classes; top-level groups: {dict(Counter(GROUP_OF.values()))}")
 print(df.groupby("group_name").label.agg(images="size", classes="nunique").to_string())
 """)
@@ -347,21 +406,52 @@ md(r"""
 ## 2. Group duplicate photos, then split without leakage
 
 Auction catalogues often show the same coin more than once. If one copy lands in training and another
-in test, the test score is inflated. Each photo is reduced to a 64×64 high-pass thumbnail (edges and
-inscriptions, not lighting), compared with every other photo at 0°, 90°, 180° and 270°, and photos that
-correlate above `DUP_THRESHOLD`, or are byte-identical, are kept together in one group.
+in test, the test score is inflated. For each photo the notebook finds the coin against the background,
+centres and scales on it, and keeps a 64×64 high-pass picture of the coin's **inside** (design and
+inscriptions, not lighting). The outline and the background are masked out: coins photographed on a plain
+background all have a strong outline, which would make different coins of similar shape look alike.
+Each photo is compared with every other at 0°, 90°, 180° and 270°; photos that correlate above
+`DUP_THRESHOLD`, or are byte-identical, are kept together in one group. `duplicate_groups.png` shows
+groups to check by eye.
 """)
 
 code(r"""
-def hp_thumb(path, size=64):
-    g = load_rgb(path).convert("L").resize((size, size), Image.BILINEAR)
-    a = np.asarray(g, np.float32) - np.asarray(g.filter(ImageFilter.GaussianBlur(2)), np.float32)
-    a -= a.mean()
-    n = np.linalg.norm(a)
-    return a / n if n > 1e-6 else np.zeros_like(a)
+from scipy import ndimage
+
+def coin_mask(a, thresh=12):
+    # Pixels that differ from the background (the median of the picture's border), holes filled.
+    border = np.concatenate([a[:2].ravel(), a[-2:].ravel(), a[:, :2].ravel(), a[:, -2:].ravel()])
+    diff = ndimage.gaussian_filter(np.abs(a - np.median(border)), 1.0)
+    return ndimage.binary_fill_holes(diff > thresh)
+
+def coin_thumb(path, size=64, rim=5):
+    # High-pass picture of the coin's inside, centred and scaled on the coin(s), outline and background masked out.
+    g = load_rgb(path).convert("L")
+    g.thumbnail((256, 256))
+    a = np.asarray(g, np.float32)
+    m = coin_mask(a)
+    if m.sum() > 0.02 * m.size:
+        ys, xs = np.nonzero(m)
+        cy, cx = (ys.min() + ys.max()) / 2, (xs.min() + xs.max()) / 2
+        half = 0.52 * max(ys.max() - ys.min(), xs.max() - xs.min()) + 1
+        g = g.transform((size, size), Image.EXTENT, (cx + 0.5 - half, cy + 0.5 - half, cx + 0.5 + half, cy + 0.5 + half),
+                        Image.BILINEAR, fillcolor=int(np.median(a)))
+    else:
+        g = g.resize((size, size), Image.BILINEAR)
+    a = np.asarray(g, np.float32)
+    inner = ndimage.binary_erosion(coin_mask(a), iterations=rim)
+    if inner.sum() < 0.05 * size * size:            # no clear coin: use the whole picture
+        inner = np.ones((size, size), bool)
+    hp = a - np.asarray(g.filter(ImageFilter.GaussianBlur(2)), np.float32)
+    hp = np.where(inner, hp, 0.0)
+    hp[inner] -= hp[inner].mean()
+    n = np.linalg.norm(hp)
+    return (hp / n if n > 1e-6 else hp).astype(np.float32)
 
 t0 = time.time()
-thumbs = np.stack([hp_thumb(p) for p in df.path])
+from concurrent.futures import ThreadPoolExecutor
+with ThreadPoolExecutor(max_workers=8) as pool:       # reading the images is the slow part
+    thumbs = np.stack(list(pool.map(coin_thumb, df.path)))
 N = len(thumbs)
 D0 = thumbs.reshape(N, -1)
 parent = list(range(N))
@@ -398,10 +488,28 @@ print(f"{N} images -> {df.group.nunique()} groups in {time.time() - t0:.1f} s; "
 mixed = df[df.group.isin(multi.index)].groupby("group").label.nunique()
 mixed = mixed[mixed > 1]
 if len(mixed):
-    print(f"\n{len(mixed)} duplicate groups span more than one class. Check these for labelling errors:")
+    print(f"\n{len(mixed)} duplicate groups span more than one class: the same photo filed under two classes, or a false match. "
+          "Check them in duplicate_groups.png:")
     for g in mixed.index[:10]:
         rows = df[df.group == g]
         print("  ", "; ".join(f"{Path(p).name} [{l}]" for p, l in zip(rows.path, rows.label)))
+
+# duplicate_groups.png: groups spanning classes first, then the largest groups, so the matches can be checked by eye
+show_groups = list(mixed.index[:6]) + [g for g in multi.index if g not in set(mixed.index)][:max(0, 8 - min(len(mixed), 6))]
+if show_groups:
+    ncol = min(6, int(sizes[show_groups].max()))
+    fig, axes = plt.subplots(len(show_groups), ncol, figsize=(ncol * 1.7, len(show_groups) * 1.9), squeeze=False)
+    for ax in axes.ravel():
+        ax.axis("off")
+    for r, g in enumerate(show_groups):
+        rows = df[df.group == g].head(ncol)
+        for c, (pth, lab) in enumerate(zip(rows.path, rows.label)):
+            im = load_rgb(pth); im.thumbnail((256, 256))
+            axes[r, c].imshow(im)
+            axes[r, c].set_title(f"{Path(pth).name}\n{lab.split('/')[-1][:20]}", fontsize=6.5,
+                                 color="#D55E00" if g in set(mixed.index) else "black")
+    fig.suptitle("Photos grouped as the same coin, one group per row\n(orange titles: the group spans several classes)", fontsize=8)
+    fig.tight_layout(); fig.savefig(OUT / "duplicate_groups.png", dpi=130); plt.show()
 """)
 
 code(r"""
@@ -547,8 +655,25 @@ results = {
     "macro_f1": float(macro_f1(test_y, pred)),
     "balanced_accuracy": float(balanced_accuracy_score(test_y, pred)),
     f"top{k}_accuracy": float(top_k_accuracy_score(test_y, probs, k=k, labels=np.arange(len(CLASSES)))),
-    "group_accuracy": float((to_group[pred] == to_group[test_y]).mean()),
 }
+# The tradition, region or period: the sum of its classes' probabilities, as the web page shows it
+onehot = np.eye(len(group_idx))[to_group]
+gpred, gtrue = (probs @ onehot).argmax(1), to_group[test_y]
+results["group_accuracy"] = float((gpred == gtrue).mean())
+results["group_macro_f1"] = float(f1_score(gtrue, gpred, average="macro", labels=np.unique(gtrue), zero_division=0))
+
+# Copies of one photo filed under different classes cap the type-level score: only one of their labels can be predicted.
+# Score again on the test photos whose duplicate group carries a single label, and list the conflicts for checking.
+labels_per_group = df.groupby("group").label.nunique()
+clean = (splits["test"].group.map(labels_per_group) == 1).to_numpy()
+results["clean_test_images"] = int(clean.sum())
+if clean.any() and not clean.all():
+    results["clean_accuracy"] = float((pred[clean] == test_y[clean]).mean())
+    results[f"clean_top{k}_accuracy"] = float(top_k_accuracy_score(test_y[clean], probs[clean], k=k, labels=np.arange(len(CLASSES))))
+conflicts = df[df.group.map(labels_per_group) > 1].sort_values(["group", "label"])
+conflicts[["group", "label", "path"]].to_csv(OUT / "label_conflicts.csv", index=False)
+print(f"{len(conflicts)} photos in {conflicts.group.nunique()} duplicate groups carry more than one label (label_conflicts.csv); "
+      f"{int((~clean).sum())} of them are in the test set.")
 for key, v in results.items():
     print(f"{key:>18}: {v:.3f}" if isinstance(v, float) else f"{key:>18}: {v}")
 present = np.unique(test_y)
@@ -695,8 +820,12 @@ for folder in (OUT, DEST):
 
 # Model card (README.md of the Hugging Face model repository)
 r = meta["test_results"]
-metric_rows = [(n, r[key]) for key, n in [("accuracy", "Accuracy"), ("macro_f1", "Macro-F1"), ("balanced_accuracy", "Balanced accuracy"),
-               (f"top{k}_accuracy", f"Top-{k} accuracy"), ("group_accuracy", "Accuracy at the tradition or region level"),
+metric_rows = [(n, r[key]) for key, n in [
+               ("group_accuracy", "Tradition, region or period: accuracy"), ("group_macro_f1", "Tradition, region or period: macro-F1"),
+               ("accuracy", "Exact type or ruler: accuracy"), (f"top{k}_accuracy", f"Exact type or ruler: top-{k} accuracy"),
+               ("macro_f1", "Exact type or ruler: macro-F1"), ("balanced_accuracy", "Exact type or ruler: balanced accuracy"),
+               ("clean_accuracy", "Exact type or ruler, test photos without conflicting labels: accuracy"),
+               (f"clean_top{k}_accuracy", f"Exact type or ruler, test photos without conflicting labels: top-{k} accuracy"),
                ("ece_before", "Expected calibration error, before scaling"), ("ece_after", "Expected calibration error, after scaling")] if key in r]
 FRONT = ["---", f"license: {MODEL_LICENSE}", "library_name: onnx", "pipeline_tag: image-classification",
          "tags:", "- numismatics", "- coins", "- cultural-heritage", "- onnx", "- timm", "---", ""]
@@ -706,9 +835,15 @@ card = [
     "[Bengal Numismatic Atlas](https://github.com/Ariful21m/bengal-numismatic-atlas).", "",
     f"**Try it in your browser** (the photo never leaves your device): {PAGE_URL}#{MODEL_FOLDER}", "",
     "## Test results", "",
+    "Coins of one tradition, region or period look alike; telling the exact type or ruler apart depends on small details of the "
+    "inscription, symbols and dots. The model is therefore read at two levels: the tradition, region or period, which it identifies "
+    "reliably, and the exact type or ruler, where its top 5 are candidates for an expert to check against the inscription.", "",
     f"On {r.get('test_images', '?')} test images that were never used for training, model selection or calibration:", "",
     "| Metric | Value |", "|---|---|"] + [f"| {n} | {v:.3f} |" for n, v in metric_rows] + ["",
-    "Exact and near-duplicate photos, including rotated copies, were grouped before splitting, so no coin appears in more than one split.",
+    "Exact and near-duplicate photos, including rotated, re-cropped and recoloured copies, were grouped before splitting, so no coin appears in more than one split.",
+    f"{int((df.group.map(df.group.value_counts()) > 1).sum())} of the {len(df)} photos have at least one near-copy in the dataset. "
+    "Some copies are filed under different classes (listed in `label_conflicts.csv` in the notebook output); only one of their labels "
+    "can be predicted, so the type-level score is also given for the test photos without such conflicts.",
     "The split is in `splits.csv` in the notebook output.", "",
     "## Files", "",
     "- `model.onnx`: input `image`, N×3×S×S RGB, resized with bicubic interpolation, scaled to 0–1 and normalised with the mean and std in `labels.json`; output `probabilities`, calibrated, summing to 1.",
@@ -823,8 +958,11 @@ code(r"""
 print("Summary" + (" (DEMO MODE, synthetic coins)" if DEMO else ""))
 print(f"  data: {len(df)} images, {len(CLASSES)} classes, {df.group.nunique()} duplicate-free groups")
 print(f"  model: {MODEL_NAME}, image size {IMG_SIZE}")
-print(f"  test: accuracy {results['accuracy']:.3f}, macro-F1 {results['macro_f1']:.3f}, top-{k} {results[f'top{k}_accuracy']:.3f}, "
-      f"group accuracy {results['group_accuracy']:.3f}")
+print(f"  test, tradition/region/period: accuracy {results['group_accuracy']:.3f}, macro-F1 {results['group_macro_f1']:.3f}")
+print(f"  test, exact type or ruler: accuracy {results['accuracy']:.3f}, macro-F1 {results['macro_f1']:.3f}, top-{k} {results[f'top{k}_accuracy']:.3f}")
+if "clean_accuracy" in results:
+    print(f"  test photos without conflicting labels ({results['clean_test_images']}): type accuracy {results['clean_accuracy']:.3f}, "
+          f"top-{k} {results[f'clean_top{k}_accuracy']:.3f}")
 print(f"  calibration: ECE {results['ece_before']:.3f} -> {results['ece_after']:.3f} with T = {TEMPERATURE:.2f}")
 print("\nFiles in", OUT.resolve())
 for p in sorted(OUT.iterdir()):

@@ -11,7 +11,10 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const pct = (p) => `${(p * 100).toFixed(p >= 0.995 || p < 0.001 ? 0 : 1)}%`;
-  const state = { session: null, meta: null, labels: null, busy: false, collection: C.collectionFromHash(location.hash), loadId: 0 };
+  // Collections shown in the picker: all of them, or the list in data/links.js (`collections`).
+  const SHOWN = C.COLLECTIONS.filter((c) => !Array.isArray(LINKS.collections) || LINKS.collections.includes(c.id));
+  const pick = (hash) => { const c = C.collectionFromHash(hash); return SHOWN.includes(c) ? c : SHOWN[0]; };
+  const state = { session: null, meta: null, labels: null, busy: false, collection: pick(location.hash), loadId: 0 };
   const base = () => `${MODEL_ROOT}${state.collection.id}/`;
   const current = (id) => id === state.loadId;   // false once the visitor has switched to another collection
 
@@ -70,8 +73,12 @@
       ["Classes", String(meta.classes.length)],
       ["Network", `${meta.model_name || "?"} at ${meta.input.size} px`],
     ];
-    const named = [["accuracy", "Test accuracy"], ["macro_f1", "Test macro-F1"], ["top5_accuracy", "Test top-5 accuracy"],
-      ["group_accuracy", "Test accuracy at the tradition or region level"], ["ece_before", "Calibration error (ECE) before scaling"],
+    const level = groupWord();
+    const named = [["group_accuracy", `${level}: test accuracy`], ["group_macro_f1", `${level}: test macro-F1`],
+      ["accuracy", "Exact type or ruler: test accuracy"], ["top5_accuracy", "Exact type or ruler: right answer among the top 5"],
+      ["macro_f1", "Exact type or ruler: test macro-F1"],
+      ["clean_accuracy", "Exact type or ruler, photos without conflicting labels: test accuracy"],
+      ["ece_before", "Calibration error (ECE) before scaling"],
       ["ece_after", "Calibration error (ECE) after scaling"]];
     for (const [k, label] of named) if (typeof r[k] === "number") rows.push([label, r[k].toFixed(3)]);
     if (r.test_images) rows.push(["Test images (never used in training)", String(r.test_images)]);
@@ -80,7 +87,10 @@
     $("model-info").innerHTML = (demo ? `<p class="note-box medium">This model was trained in demo mode on synthetic coins. Replace it with a model trained on real data.</p>` : "") +
       `<table class="meta-table">${rows.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join("")}</table>` +
       (meta.dataset_citation ? `<p class="muted" style="font-size:13px;margin-top:8px">Data: ${esc(meta.dataset_citation)}</p>` : "") +
-      (LINKS.modelPage ? `<p style="font-size:13.5px;margin-top:6px"><a href="${esc(`${LINKS.modelPage}/tree/main/${state.collection.id}`)}">Model files and model card</a></p>` : "");
+      ((LINKS.modelPage || C.kaggleUrl(LINKS, state.collection.id)) ? `<p style="font-size:13.5px;margin-top:6px">${[
+        LINKS.modelPage ? `<a href="${esc(`${LINKS.modelPage}/tree/main/${state.collection.id}`)}">Model files and model card</a>` : "",
+        C.kaggleUrl(LINKS, state.collection.id) ? `<a href="${esc(C.kaggleUrl(LINKS, state.collection.id))}" target="_blank" rel="noopener">Training notebook on Kaggle</a>` : "",
+      ].filter(Boolean).join(" · ")}</p>` : "");
   }
 
   function renderExamples(meta) {
@@ -143,11 +153,11 @@
   }
 
   function renderPicker() {
-    $("collections").innerHTML = C.COLLECTIONS.map((c) => `<label class="pick">
+    $("collections").innerHTML = SHOWN.map((c) => `<label class="pick">
         <input type="radio" name="collection" value="${esc(c.id)}"${c.id === state.collection.id ? " checked" : ""}>
         <span><b>${esc(c.name)}</b><small>${esc(c.span)}</small></span></label>`).join("");
     $("collections").querySelectorAll("input").forEach((r) => r.addEventListener("change", () => {
-      if (r.checked) history.replaceState(null, "", `#${r.value}`), select(C.collectionFromHash(r.value));
+      if (r.checked) history.replaceState(null, "", `#${r.value}`), select(pick(r.value));
     }));
   }
 
@@ -222,20 +232,26 @@
     }
   }
 
+  function groupWord() {
+    return { "bengal-sultanate": "Period", "ne-india": "Region" }[state.collection.id] || "Tradition";
+  }
+
   function renderResults(probs, ms, trueLabel) {
     const meta = state.meta;
     const groups = C.groupsOf(meta);
     const top = C.topK(probs, Math.min(5, probs.length));
-    const note = C.confidenceNote(top[0][1], state.labels[top[0][0]]);
-    const bar = (p) => `<span class="bar-track" style="display:block;margin-top:3px"><span class="bar-fill" style="display:block;width:${Math.max(1, p * 100).toFixed(1)}%;background:#0072B2"></span></span>`;
-    const truth = trueLabel ? `<p class="muted" style="font-size:13.5px">This test image's true class: <b>${esc(C.cleanName(String(trueLabel).split("/").pop()))}</b></p>` : "";
+    const gp = C.groupProbabilities(probs, groups);
+    const note = C.confidenceNote(top[0][1], state.labels[top[0][0]], gp[0][1], gp[0][0]);
+    const bar = (p, c) => `<span class="bar-track" style="display:block;margin-top:3px"><span class="bar-fill" style="display:block;width:${Math.max(1, p * 100).toFixed(1)}%;background:${c}"></span></span>`;
+    const truth = trueLabel ? `<p class="muted" style="font-size:13.5px">This test image's true class: <b>${esc(C.cleanName(String(trueLabel).split("/").pop()))}</b> (${esc(C.classPath(trueLabel))})</p>` : "";
     $("results").innerHTML = `
       <div class="note-box ${note.level}">${esc(note.text)}</div>${truth}
-      <h3 style="font-size:1rem;margin:0 0 6px">Most likely coin types</h3>
+      <h3 style="font-size:1rem;margin:0 0 6px">${groupWord()}</h3>
+      <div class="bar-list">${gp.slice(0, 4).map(([g, p]) => `<div class="bar-item"><div class="lab"><span>${esc(g)}</span><span>${pct(p)}</span></div>${bar(p, "#009E73")}</div>`).join("")}</div>
+      <h3 style="font-size:1rem;margin:0 0 2px">Exact type or ruler: top candidates</h3>
+      <p class="muted" style="font-size:12.5px;margin:0 0 6px">Coins of one ${groupWord().toLowerCase()} look alike; check the inscription, symbols and dots against these candidates.</p>
       <div class="bar-list">${top.map(([i, p]) => `<div class="bar-item"><div class="lab"><span>${esc(state.labels[i])}</span><span>${pct(p)}</span></div>
-        <div class="sub">${esc(C.classPath(meta.classes[i]))}</div>${bar(p)}</div>`).join("")}</div>
-      <h3 style="font-size:1rem;margin:0 0 6px">${state.collection.id === "bengal-sultanate" ? "Period" : "Tradition or region"}</h3>
-      <div class="bar-list">${C.groupProbabilities(probs, groups).slice(0, 5).map(([g, p]) => `<div class="bar-item"><div class="lab"><span>${esc(g)}</span><span>${pct(p)}</span></div>${bar(p)}</div>`).join("")}</div>
+        <div class="sub">${esc(C.classPath(meta.classes[i]))}</div>${bar(p, "#0072B2")}</div>`).join("")}</div>
       <p class="muted" style="font-size:12.5px">Computed on this device in ${Math.round(ms)} ms.</p>`;
   }
 
@@ -248,7 +264,7 @@
   window.addEventListener("paste", (e) => { const f = [...(e.clipboardData || {}).files || []][0]; if (f) classifyBlob(f); });
 
   window.addEventListener("hashchange", () => {
-    const c = C.collectionFromHash(location.hash);
+    const c = pick(location.hash);
     if (c.id !== state.collection.id) select(c);
   });
   renderPicker();

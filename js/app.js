@@ -209,6 +209,12 @@
     box.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => select(b.dataset.go, true)));
   }
 
+  // The classifier collection for a dataset card, if its model is offered on the classifier page.
+  function classifierFor(id) {
+    const c = { ancient_bengal: "ancient-bengal", ne_india: "ne-india", sultanate: "bengal-sultanate" }[id];
+    return c && (!Array.isArray(LINKS.collections) || LINKS.collections.includes(c)) ? c : "";
+  }
+
   function shortTitle(id) {
     return { ancient_bengal: "Ancient Bengal dataset", ne_india: "North-East India dataset", sultanate: "Bengal Sultanate dataset" }[id] || id;
   }
@@ -251,7 +257,7 @@
         <div class="links">
           ${d.doi ? `<a class="btn primary" href="https://doi.org/${esc(d.doi)}" target="_blank" rel="noopener">Article</a>` : ""}
           <a class="btn${d.doi ? "" : " primary"}" href="${esc(d.data)}" target="_blank" rel="noopener">Images on Mendeley Data</a>
-          <a class="btn" href="classify.html#${esc({ ancient_bengal: "ancient-bengal", ne_india: "ne-india", sultanate: "bengal-sultanate" }[id] || "")}">Classify a coin</a>
+          ${classifierFor(id) ? `<a class="btn" href="classify.html#${esc(classifierFor(id))}">Classify a coin</a>` : ""}
         </div>`;
       box.appendChild(card);
     }
@@ -259,13 +265,17 @@
 
   function renderKitButtons() {
     const box = document.getElementById("kit-buttons");
+    // links.kaggle: one URL, or one URL per collection ({ "ancient-bengal": "...", "ne-india": "..." }).
+    const KAGGLE_NAMES = { "ancient-bengal": "Ancient Bengal", "bengal-sultanate": "Bengal Sultanate", "ne-india": "North-East India" };
+    const kaggle = typeof LINKS.kaggle === "string" ? [[LINKS.kaggle, "Open the Kaggle notebook", ""]]
+      : Object.entries(LINKS.kaggle || {}).map(([id, u]) => [u, `Kaggle notebook: ${KAGGLE_NAMES[id] || id}`, ""]);
     const items = [
       ["classify.html", "Classify a coin", "primary"],
-      [LINKS.kaggle, "Open the Kaggle notebook", ""],
+      ...kaggle,
       [LINKS.github ? `${LINKS.github}/blob/main/kit/bengal_coin_classifier.ipynb` : "", "Notebook on GitHub", ""],
       [LINKS.github, "Source code", ""],
     ];
-    box.innerHTML = items.filter((i) => i[0]).map(([u, label, cls]) =>
+    box.innerHTML = items.filter((i) => typeof i[0] === "string" && i[0]).map(([u, label, cls]) =>
       `<a class="btn ${cls}" href="${esc(u)}"${u.startsWith("http") ? ' target="_blank" rel="noopener"' : ""}>${esc(label)}</a>`).join("");
     // Show the "Model files" button only once a model has been published (the notebook writes the front-page README.md).
     if (LINKS.model && LINKS.modelPage && window.fetch) {

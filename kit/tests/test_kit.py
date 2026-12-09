@@ -50,6 +50,7 @@ def test_runs_without_errors_and_writes_outputs(run):
     assert not errors
     for name in ["model.onnx", "labels.json", "metrics.json", "splits.csv", "classification_report.csv",
                  "confusion_matrix.png", "reliability.png", "samples.png", "learning_curves.png", "coin_model.zip", "best_model.pt",
+                 "duplicate_groups.png", "label_conflicts.csv",
                  "hf_model_repo/README.md", "hf_model_repo/demo/model.onnx", "hf_model_repo/demo/labels.json", "hf_model_repo/demo/README.md"]:
         assert (run["out"] / name).is_file(), name
     assert "DEMO MODE" in run["text"]
@@ -74,7 +75,8 @@ def test_model_repository_folder(run):
         assert f"tree/main/{k})" in front and f"classify.html#{k}" in front
     card = (folder / "README.md").read_text()
     m = json.loads((run["out"] / "metrics.json").read_text())
-    assert f"| Macro-F1 | {m['macro_f1']:.3f} |" in card and "classify.html#demo" in card
+    assert f"| Exact type or ruler: macro-F1 | {m['macro_f1']:.3f} |" in card and "classify.html#demo" in card
+    assert f"| Tradition, region or period: accuracy | {m['group_accuracy']:.3f} |" in card
     names = set(zipfile.ZipFile(run["out"] / "coin_model.zip").namelist())
     assert {"README.md", "demo/model.onnx", "demo/labels.json", "demo/README.md", "demo/examples/example_1.jpg"} <= names
     assert (folder / "model.onnx").read_bytes() == (run["out"] / "model.onnx").read_bytes()
@@ -104,19 +106,74 @@ def test_duplicates_grouped_and_never_split(run):
     group = dict(zip(df.path, df.group))
     for a, b in planted:
         assert group[a] == group[b], (a, b)
-    # Planted pairs only: 9 copies were added, so 9 fewer groups than images.
+    # Planted pairs only (exact, rotated, shifted-and-rescaled, and one filed under another class): no other photos are grouped.
     assert len(df) - df.group.nunique() == len(planted)
     assert set(df.split) == {"train", "val", "test"}
 
 
+def _notebook_functions(*names):
+    """Functions (and the imports they need) taken from the notebook's cells, to test them on their own."""
+    import ast
+    ns = {"np": np, "Image": Image}
+    from PIL import ImageFilter
+    ns["ImageFilter"] = ImageFilter
+    for cell in nbformat.read(NOTEBOOK, as_version=4).cells:
+        if cell.cell_type != "code" or not any(f"def {n}(" in cell.source for n in names):
+            continue
+        tree = ast.parse(cell.source)
+        tree.body = [b for b in tree.body if isinstance(b, (ast.Import, ast.ImportFrom)) and "scipy" in ast.unparse(b)
+                     or isinstance(b, ast.FunctionDef) and b.name in names]
+        exec(compile(tree, "<cell>", "exec"), ns)
+    return ns
+
+
+def test_look_alike_coins_are_not_grouped_but_copies_are(tmp_path):
+    """Coins photographed on a white background share a strong outline. Grouping must look at the coin's inside:
+    different coins of the same shape stay apart, while rotated, shifted, re-cropped and rescaled copies are grouped."""
+    from PIL import ImageChops, ImageDraw
+    F = _notebook_functions("load_rgb", "coin_mask", "coin_thumb")
+    settings = next(c.source for c in nbformat.read(NOTEBOOK, as_version=4).cells if c.cell_type == "code" and "DUP_THRESHOLD =" in c.source)
+    threshold = float(settings.split("DUP_THRESHOLD =")[1].split()[0])
+
+    def coin(seed, contrast=18):
+        r = np.random.default_rng(seed)
+        im = Image.new("L", (512, 512), 255)
+        d = ImageDraw.Draw(im)
+        d.ellipse([51, 51, 461, 461], fill=150, outline=60, width=10)          # the same outline for every coin
+        for _ in range(40):                                                     # a faint design of its own
+            x, y = r.uniform(112, 400, 2)
+            d.ellipse([x - 12, y - 12, x + 12, y + 12], fill=int(150 - contrast * r.uniform(0.5, 1.5)))
+        a = np.asarray(im, np.float32) + r.normal(0, 4, (512, 512))
+        return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).convert("RGB")
+
+    coins = [coin(s) for s in range(20)]
+    smaller = Image.new("RGB", (512, 512), "white"); smaller.paste(coins[5].resize((440, 440)), (36, 36))
+    copies = [(coins[0].rotate(90), 0), (coins[1].rotate(180), 1), (ImageChops.offset(coins[2], 24, -24), 2),
+              (coins[3].crop((26, 26, 486, 486)).resize((512, 512)), 3), (smaller, 5)]
+    paths = []
+    for i, im in enumerate(coins + [c for c, _ in copies]):
+        paths.append(tmp_path / f"{i}.png"); im.save(paths[-1])
+    T = np.stack([F["coin_thumb"](str(p)) for p in paths])
+    n = len(paths)
+    S = np.max([T.reshape(n, -1) @ np.rot90(T, k, axes=(1, 2)).reshape(n, -1).T for k in range(4)], axis=0)
+    different = S[:20, :20][np.triu_indices(20, 1)]
+    assert different.max() < 0.6 < threshold, different.max()
+    for i, (_, j) in enumerate(copies):
+        assert S[20 + i, j] >= threshold, (i, S[20 + i, j])
+
+
 def test_cross_class_copy_is_reported(run):
+    conflicts = pd.read_csv(run["out"] / "label_conflicts.csv")
+    assert set(conflicts.path.map(lambda p: Path(p).name)) == {"coin_0_001.tif", "dup_wrong_class.tif"}
+    assert "carry more than one label" in run["text"]
     assert "span more than one class" in run["text"]
     assert "dup_wrong_class.tif" in run["text"]
 
 
 def test_metrics_and_labels_schema(run):
     m = json.loads((run["out"] / "metrics.json").read_text())
-    for key in ["accuracy", "macro_f1", "balanced_accuracy", "top5_accuracy", "group_accuracy",
+    for key in ["accuracy", "macro_f1", "balanced_accuracy", "top5_accuracy", "group_accuracy", "group_macro_f1",
+                "clean_test_images",
                 "temperature", "ece_before", "ece_after", "nll_before", "nll_after"]:
         assert key in m
     assert 0.05 <= m["temperature"] <= 20
@@ -254,14 +311,26 @@ class _Resp:
     def json(self):
         return self._payload
     def iter_content(self, n):
-        yield self._body
+        for i in range(0, len(self._body), n):
+            yield self._body[i:i + n]
+
+
+def _zip_bytes(files):
+    import io, zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return buf.getvalue()
 
 
 class _FakeMendeley:
-    """Serves a small dataset shaped like the real ones: Data Files/<group>/<class>, plus Copyright and Annotation folders."""
+    """Serves a small dataset shaped like the real ones: Data Files/<group>/<class>, plus Copyright and Annotation folders.
+    zip=None: no 'Download All' zip (404); refuse=True: file downloads answer 403, as Mendeley did on Kaggle."""
     API = "https://data.mendeley.com/public-api/datasets/abc"
 
-    def __init__(self):
+    def __init__(self, zip=None, refuse=False):
+        self.zip, self.refuse, self.headers, self.calls = zip, refuse, {}, []
         self.folders = [
             {"id": "d", "name": "Data Files", "parent_id": None},
             {"id": "g1", "name": "1. Early Kings (1203-1287)", "parent_id": "d"},
@@ -272,10 +341,11 @@ class _FakeMendeley:
         ]
         self.files = {"c1": [("a1.tiff", b"x" * 10), ("a2.tiff", b"y" * 12)], "m": [("m1.tiff", b"z" * 7)],
                       "cp": [("licence.pdf", b"p")], "an": [("labels.csv", b"c")], "root": [("README.md", b"r")]}
-        self.calls = []
 
     def get(self, url, timeout=None, stream=False):
         self.calls.append(url)
+        if url.endswith("/abc-1.zip"):
+            return _Resp(body=self.zip) if self.zip else _Resp(status=404)
         if url == f"{self.API}/folders/1":
             return _Resp(payload=self.folders)
         if url.startswith(f"{self.API}/files?folder_id="):
@@ -286,34 +356,166 @@ class _FakeMendeley:
                 return _Resp(payload=items[:1], links={"next": {"url": url + "&page=2"}})
             return _Resp(payload=items[1:] if fid == "c1" else items)
         if url.startswith("https://dl/"):
+            if self.refuse:
+                return _Resp(status=403)
             fid, name = url[len("https://dl/"):].split("/")
             return _Resp(body=dict(self.files[fid])[name])
         return _Resp(status=404)
 
 
-def test_mendeley_download_keeps_folders_and_skips_extras(tmp_path):
+def _mendeley():
     sys.path.insert(0, str(KIT))
     try:
-        from mendeley_download import mendeley_download, mendeley_listing
+        import mendeley_download
+        return importlib.reload(mendeley_download)
     finally:
         sys.path.remove(str(KIT))
+
+
+def test_mendeley_download_file_by_file_keeps_folders_and_skips_extras(tmp_path):
+    M = _mendeley()
     fake = _FakeMendeley()
-    listing = mendeley_listing(fake, "abc", 1)
+    listing = M.mendeley_listing(fake, "abc", 1)
     assert sorted(f["path"] for f in listing) == ["Data Files/1. Early Kings (1203-1287)/King A (AD 1210-1213)/a1.tiff",
                                                   "Data Files/1. Early Kings (1203-1287)/King A (AD 1210-1213)/a2.tiff",
                                                   "Data Files/Minor Sultan/m1.tiff"]          # both pages; no copyright, annotation or README
-    root = mendeley_download("abc", 1, tmp_path / "dl", session=fake, workers=2, log=lambda *a: None)
+    root = M.mendeley_download("abc", 1, tmp_path / "dl", session=fake, workers=2, log=lambda *a: None)
     assert root == tmp_path / "dl" / "Data Files"
     assert (root / "Minor Sultan" / "m1.tiff").read_bytes() == b"z" * 7
     assert not list(tmp_path.rglob("*.part"))
+    assert fake.headers["User-Agent"].startswith("Mozilla/5.0") and fake.headers["Referer"].endswith("/abc/1")
     n = len(fake.calls)
-    mendeley_download("abc", 1, tmp_path / "dl", session=fake, workers=2, log=lambda *a: None)
-    assert not any(u.startswith("https://dl/") for u in fake.calls[n:])   # second run: nothing downloaded again
-    everything = mendeley_listing(fake, "abc", 1, data_only=False)
+    assert M.mendeley_download("abc", 1, tmp_path / "dl", session=fake, workers=2, log=lambda *a: None) == root
+    assert len(fake.calls) == n                                          # second run: reused, nothing requested
+    everything = M.mendeley_listing(fake, "abc", 1, data_only=False)
     assert {"README.md", "Copyright Information/licence.pdf"} <= {f["path"] for f in everything}
+
+
+def test_mendeley_download_prefers_the_download_all_zip(tmp_path):
+    M = _mendeley()
+    z = _zip_bytes({"Bengal Sultanate Coin Dataset/Data files/Minor Sultan/m1.tiff": b"z" * 7,
+                    "Bengal Sultanate Coin Dataset/Data files/1. Early/King A/a1.tiff": b"x" * 10,
+                    "Bengal Sultanate Coin Dataset/Copyright Information/licence.pdf": b"p",
+                    "../outside.txt": b"never written"})
+    fake = _FakeMendeley(zip=z, refuse=True)
+    root = M.mendeley_download("abc", 1, tmp_path / "dl", session=fake, workers=2, log=lambda *a: None)
+    assert root == tmp_path / "dl" / "Bengal Sultanate Coin Dataset" / "Data files"
+    assert (root / "1. Early" / "King A" / "a1.tiff").read_bytes() == b"x" * 10
+    assert not (tmp_path / "outside.txt").exists()                      # a path leaving the folder is skipped
+    # A name stored as UTF-8 without the zip's UTF-8 flag (as some zip tools write it) is still decoded correctly.
+    import zipfile
+    raw = tmp_path / "noflag.zip"
+    with zipfile.ZipFile(raw, "w") as zf:                # ASCII placeholder of the same byte length, patched below
+        zf.writestr("Data files/1. Early/Malik Qamr al-Din Tamar Khan QirXXn/q.tiff", b"q")
+    raw.write_bytes(raw.read_bytes().replace(b"QirXXn", "Qir\u0101n".encode("utf-8")))
+    assert not zipfile.ZipFile(raw).infolist()[0].flag_bits & 0x800   # UTF-8 bytes, UTF-8 flag unset
+    M.unzip_safely(raw, tmp_path / "nf")
+    assert (tmp_path / "nf" / "Data files" / "1. Early" / "Malik Qamr al-Din Tamar Khan Qir\u0101n" / "q.tiff").read_bytes() == b"q"
+    assert not any(u.startswith("https://dl/") for u in fake.calls)     # no file-by-file requests were needed
+
+
+def test_mendeley_download_reports_both_routes_when_refused(tmp_path):
+    M = _mendeley()
+    fake = _FakeMendeley(zip=None, refuse=True)
+    with pytest.raises(RuntimeError, match="zip.*HTTP 404.*file by file.*HTTP 403"):
+        M.mendeley_download("abc", 1, tmp_path / "dl", session=fake, workers=2, log=lambda *a: None)
+    assert sum(u.startswith("https://dl/") for u in fake.calls) == 1   # stopped after the first refused file
+
+
+def test_mendeley_download_uses_a_pasted_link_first(tmp_path):
+    M = _mendeley()
+    z = _zip_bytes({"North Eastern Indian Coins/Data Files/Tripura/Amara Manikya/t1.tiff": b"t" * 5})
+    fake = _FakeMendeley(zip=None, refuse=True)
+    real_get = fake.get
+    fake.get = lambda url, **kw: (fake.calls.append(url), _Resp(body=z))[1] if url.startswith("https://signed.example/") else real_get(url, **kw)
+    root = M.mendeley_download("abc", 1, tmp_path / "dl", session=fake, log=lambda *a: None,
+                               zip_url="https://signed.example/abc-1.zip?X-Amz-Signature=x")
+    assert (root / "Tripura" / "Amara Manikya" / "t1.tiff").read_bytes() == b"t" * 5
+    assert fake.calls == ["https://signed.example/abc-1.zip?X-Amz-Signature=x"]       # nothing else was tried
+
+
+def _input_finder(info, collection):
+    """find_data_root and its helper, taken from the notebook's data cell."""
+    import ast
+    from collections import Counter, defaultdict
+    cell = next(c.source for c in nbformat.read(NOTEBOOK, as_version=4).cells if c.cell_type == "code" and "def find_data_root" in c.source)
+    tree = ast.parse(cell)
+    tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("input_of", "attached_zip", "find_data_root")]
+    ns = {"Path": Path, "Counter": Counter, "defaultdict": defaultdict, "IMAGE_EXT": {".tif", ".tiff", ".png", ".jpg"},
+          "INFO": info, "COLLECTION": collection, "tempfile": __import__("tempfile"), "unzip_safely": _mendeley().unzip_safely}
+    exec(compile(tree, "<cell>", "exec"), ns)
+    return ns["find_data_root"]
+
+
+@pytest.mark.parametrize("layout", ["flat", "owner"])
+def test_attached_datasets_are_matched_to_the_collection_by_their_folders(tmp_path, layout):
+    """With all three datasets attached (under names that say nothing), each COLLECTION picks its own by the folder names inside."""
+    settings = next(c.source for c in nbformat.read(NOTEBOOK, as_version=4).cells if c.cell_type == "code" and "COLLECTIONS = {" in c.source)
+    ns = {}
+    exec(settings.replace("SMOKE = os.environ", "SMOKE = False and os.environ"), ns)
+    trees = {"coins-one": "Data Files/Samatata/Type 1 - Kushan copies/SAM1D",
+             "coins-two": "Data files/3. Ilyas Shahi Dynasty (1345-1414)/Sikandar Shah",
+             "coins-three": "Data Files/Tripura/Amara Manikya (AD 1577-1586)"}
+    base = tmp_path / "input"
+    for slug, sub in trees.items():
+        d = base / ("datasets/someone/" if layout == "owner" else "") / slug / "zip-folder" / sub
+        d.mkdir(parents=True)
+        (d / "c1.tif").write_bytes(b"0")
+    expect = {"ancient-bengal": "coins-one", "bengal-sultanate": "coins-two", "ne-india": "coins-three"}
+    for collection, slug in expect.items():
+        found = _input_finder(ns["COLLECTIONS"][collection], collection)(base)
+        assert found.name == slug, (collection, found)
+    only_ne = tmp_path / "only"
+    (only_ne / "coins-three" / trees["coins-three"]).mkdir(parents=True)
+    (only_ne / "coins-three" / trees["coins-three"] / "c1.tif").write_bytes(b"0")
+    assert _input_finder(ns["COLLECTIONS"]["bengal-sultanate"], "bengal-sultanate")(only_ne) is None   # no match: download instead
+    assert _input_finder({}, None)(only_ne).name == "coins-three"        # no collection: the only input is used
+
+
+def test_an_attached_zip_is_unpacked_and_used(tmp_path, monkeypatch):
+    """Kaggle may keep a dataset made from a link as one zip: the notebook unpacks the matching zip itself."""
+    import tempfile as tf
+    monkeypatch.setattr(tf, "tempdir", str(tmp_path / "scratch"))
+    (tmp_path / "scratch").mkdir()
+    settings = next(c.source for c in nbformat.read(NOTEBOOK, as_version=4).cells if c.cell_type == "code" and "COLLECTIONS = {" in c.source)
+    ns = {}
+    exec(settings.replace("SMOKE = os.environ", "SMOKE = False and os.environ"), ns)
+    base = tmp_path / "input"
+    (base / "ancient-bengal-coins" / "Data Files" / "Samatata" / "SAM1D").mkdir(parents=True)       # one dataset unpacked
+    (base / "ancient-bengal-coins" / "Data Files" / "Samatata" / "SAM1D" / "a.tif").write_bytes(b"0")
+    (base / "bengal-sultanate-coins").mkdir()                                                         # one kept as a zip
+    (base / "bengal-sultanate-coins" / "csfzn53hyb-1.zip").write_bytes(
+        _zip_bytes({"Bengal Sultanate Coin Dataset/Data files/Minor Sultan/m1.tiff": b"z", "../escape.txt": b"no"}))
+    find = _input_finder(ns["COLLECTIONS"]["bengal-sultanate"], "bengal-sultanate")
+    root = find(base)
+    assert (root / "Bengal Sultanate Coin Dataset" / "Data files" / "Minor Sultan" / "m1.tiff").is_file()
+    assert not (tmp_path / "scratch" / "escape.txt").exists()
+    assert find(base) == root                                             # unpacked once, then reused
+    assert _input_finder(ns["COLLECTIONS"]["ancient-bengal"], "ancient-bengal")(base).name == "ancient-bengal-coins"
+
+
+def test_collection_without_images_stops_instead_of_training_on_synthetic_coins(tmp_path, monkeypatch):
+    """The Kaggle run that could not download must stop with instructions, not quietly fall back to demo mode."""
+    import tempfile as tf
+    import types
+    monkeypatch.delenv("COINKIT_SMOKE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tf, "tempdir", str(tmp_path))
+    fake_requests = types.ModuleType("requests")
+    fake_requests.Session = lambda: _FakeMendeley(zip=None, refuse=True)
+    monkeypatch.setitem(sys.modules, "requests", fake_requests)
+    cells = [c.source for c in nbformat.read(NOTEBOOK, as_version=4).cells if c.cell_type == "code"]
+    data_cell = next(i for i, c in enumerate(cells) if "def find_data_root" in c)
+    ns = {}
+    for src in cells[:data_cell]:
+        exec(compile(src, "<cell>", "exec"), ns)
+    assert ns["COLLECTION"] == "ancient-bengal" and ns["DEMO"] is None
+    ns["INFO"] = dict(ns["INFO"], mendeley=("abc", 1))                  # point the download at the fake Mendeley
+    with pytest.raises(RuntimeError, match="Could not download Ancient Bengal coins.*Download All"):
+        exec(compile(cells[data_cell], "<cell>", "exec"), ns)
 
 
 def test_notebook_embeds_the_tested_download_code():
     src = "\n".join(c.source for c in nbformat.read(NOTEBOOK, as_version=4).cells if c.cell_type == "code")
-    assert "def mendeley_listing(" in src and "def mendeley_download(" in src
+    assert "def mendeley_listing(" in src and "def mendeley_download(" in src and "def _download_zip(" in src
     assert '"bengal-sultanate"' in src and '("csfzn53hyb", 1)' in src and '("275grzntd3", 3)' in src

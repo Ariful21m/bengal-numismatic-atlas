@@ -64,7 +64,14 @@ test("year helpers", () => {
 });
 
 test("every link is https and every dataset link resolves to its record", () => {
-  for (const u of Object.values(W.ATLAS_LINKS)) if (u) assert.match(u, /^https:\/\//);
+  for (const u of Object.values(W.ATLAS_LINKS)) if (typeof u === "string" && u) assert.match(u, /^https:\/\//);
+  const ids = require("../js/classifier-core.js").COLLECTIONS.map((c) => c.id);
+  for (const c of W.ATLAS_LINKS.collections || []) assert.ok(ids.includes(c), `unknown collection in links.js: ${c}`);
+  const k = W.ATLAS_LINKS.kaggle;
+  if (k && typeof k === "object") for (const [id, u] of Object.entries(k)) {
+    assert.ok(ids.includes(id), `unknown collection in links.js kaggle: ${id}`);
+    if (u) assert.match(u, /^https:\/\/www\.kaggle\.com\/code\//, `kaggle link for ${id} should be a Kaggle notebook URL`);
+  } else if (k) assert.match(k, /^https:\/\/www\.kaggle\.com\/code\//);
   for (const d of Object.values(W.ATLAS_DATASETS)) {
     if (d.data) assert.match(d.data, /^https:\/\/data\.mendeley\.com\/datasets\//);
   }
@@ -92,4 +99,27 @@ test("classifier page: folder names are shown as people read them", () => {
   assert.deepEqual(K.displayLabels(meta), ["Sikandar Shah (Ilyas Shahi Dynasty (1345-1414))", "Minor Sultan", "Sikandar Shah (Ahom)"]);
   assert.deepEqual(K.groupProbabilities([0.5, 0.3, 0.2], meta.groups).map((g) => g[0]),
     ["Ilyas Shahi Dynasty (1345-1414)", "Minor Sultan", "Ahom"]);
+});
+
+test("classifier page: the note leads with the region when the exact type is uncertain", () => {
+  const K = require("../js/classifier-core.js");
+  assert.equal(K.confidenceNote(0.9, "Rudra Simha", 0.99, "Assam").level, "high");
+  const n = K.confidenceNote(0.35, "Rudra Simha", 0.97, "Assam");
+  assert.equal(n.level, "medium");
+  assert.match(n.text, /^Assam \(97%\)\. The exact type is uncertain/);
+  assert.match(K.confidenceNote(0.6, "Rudra Simha", 0.95, "Assam").text, /probably Rudra Simha \(60%\)/);
+  assert.equal(K.confidenceNote(0.3, "Rudra Simha", 0.5, "Assam").level, "low");
+  assert.equal(K.confidenceNote(0.6, "Rudra Simha").level, "medium");          // older callers: no group given
+});
+
+test("Kaggle notebook link: one URL for all collections, or one per collection", () => {
+  const K = require("../js/classifier-core.js");
+  const one = "https://www.kaggle.com/code/someone/coins";
+  assert.equal(K.kaggleUrl({ kaggle: one }, "ne-india"), one);
+  const two = { kaggle: { "ancient-bengal": "https://www.kaggle.com/code/someone/ab", "ne-india": "" } };
+  assert.equal(K.kaggleUrl(two, "ancient-bengal"), "https://www.kaggle.com/code/someone/ab");
+  assert.equal(K.kaggleUrl(two, "ne-india"), "");
+  assert.equal(K.kaggleUrl(two, "bengal-sultanate"), "");
+  assert.equal(K.kaggleUrl({}, "ne-india"), "");
+  assert.equal(K.kaggleUrl({ kaggle: "javascript:alert(1)" }, "ne-india"), "");
 });
