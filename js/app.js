@@ -283,9 +283,10 @@
         if (r.ok) box.insertAdjacentHTML("beforeend", `<a class="btn" href="${esc(LINKS.modelPage)}" target="_blank" rel="noopener">Model files</a>`);
       }).catch(() => {});
     }
-    if (LINKS.github) {
+    if (LINKS.zenodo || LINKS.github) {
+      const u = LINKS.zenodo || LINKS.github;
       document.getElementById("cite-text").innerHTML =
-        `Islam, A. (2026). <i>Bengal Numismatic Atlas</i> [Software]. <a href="${esc(LINKS.github)}">${esc(LINKS.github.replace("https://", ""))}</a>`;
+        `Islam, A. (2026). <i>Bengal Numismatic Atlas</i> (Version 0.3.0) [Software]. ${LINKS.zenodo ? "Zenodo. " : ""}<a href="${esc(u)}">${esc(u.replace("https://", ""))}</a>`;
     }
     if (LINKS.author) document.getElementById("author-link").href = LINKS.author;
   }

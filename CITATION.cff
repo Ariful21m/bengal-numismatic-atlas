@@ -2,6 +2,15 @@ cff-version: 1.2.0
 message: "If you use the Bengal Numismatic Atlas or its classifier kit, please cite it as below, together with the dataset articles."
 title: "Bengal Numismatic Atlas: a sourced timeline and map of Bengal and North-East Indian coinage, with a leak-free coin-classifier kit"
 type: software
+abstract: >-
+  The Bengal Numismatic Atlas is an interactive, sourced timeline and map of the coinage of Bengal and
+  North-East India (c. 600 BCE to 1947 CE), linked to three open coin-image datasets (11,798 images,
+  156 classes). It includes a Kaggle notebook that keeps near-duplicate photos within one data split,
+  fine-tunes and calibrates a convolutional network and exports it to ONNX, and a classifier page that
+  runs the published models for Ancient Bengal and North-East Indian coins in the visitor's browser
+  with ONNX Runtime Web. On unseen test coins the models identify the tradition or region with 94.5%
+  (Ancient Bengal) and 98.0% (North-East India) accuracy, and the right coin type is among the top
+  five candidates for 90% and 85% of coins.
 authors:
   - family-names: Islam
     given-names: Ariful
@@ -9,6 +18,7 @@ authors:
     orcid: "https://orcid.org/0009-0003-0981-9522"
 version: 0.3.0
 date-released: "2026-12-09"
+doi: "10.5281/zenodo.25012370"
 license: MIT
 repository-code: "https://github.com/Ariful21m/bengal-numismatic-atlas"
 url: "https://ariful21m.github.io/bengal-numismatic-atlas/"
@@ -46,7 +56,7 @@ references:
     volume: 66
     year: 2026
     doi: "10.1016/j.dib.2026.112813"
-  - type: dataset
+  - type: data
     title: "Bengal Sultanate Coin Dataset"
     authors:
       - family-names: Al Mamoon

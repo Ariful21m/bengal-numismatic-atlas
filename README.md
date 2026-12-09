@@ -4,6 +4,7 @@
 [![Atlas](https://img.shields.io/badge/atlas-live-b8862f)](https://ariful21m.github.io/bengal-numismatic-atlas/)
 [![Classifier](https://img.shields.io/badge/classifier-in%20your%20browser-0072B2)](https://ariful21m.github.io/bengal-numismatic-atlas/classify.html)
 [![License: MIT](https://img.shields.io/badge/code-MIT-blue)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25012370.svg)](https://doi.org/10.5281/zenodo.25012370)
 
 **An interactive, sourced timeline and map of the coinage of Bengal and North-East India (c. 600 BCE–1947 CE),
 linked to three open coin-image datasets (11,798 images, 156 classes), plus a leak-free kit for training and calibrating coin classifiers that run in any browser (published for Ancient Bengal and North-East India).**
@@ -172,6 +173,12 @@ Please cite the dataset articles when you use the images, and this repository wh
 > Al Mamoon, I., Kabir, S., Islam, A., et al. (2026). A novel dataset of North-Eastern Indian coins for machine learning-based classification. *Data in Brief*, 66, 112813. https://doi.org/10.1016/j.dib.2026.112813
 >
 > Al Mamoon, I., & Islam, A. (2026). *Bengal Sultanate Coin Dataset* (Version 1) [Data set]. Mendeley Data. https://doi.org/10.17632/csfzn53hyb.1
+
+The atlas and classifier kit:
+
+> Islam, A. (2026). *Bengal Numismatic Atlas: a sourced timeline and map of Bengal and North-East Indian coinage, with a leak-free coin-classifier kit* (Version 0.3.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25012370
+
+The DOI always resolves to the latest version; each release also has its own DOI on Zenodo.
 
 ## License
 

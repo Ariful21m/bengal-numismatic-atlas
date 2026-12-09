@@ -5,6 +5,8 @@
  */
 window.ATLAS_LINKS = {
   github: "https://github.com/Ariful21m/bengal-numismatic-atlas",
+  // Archived software record on Zenodo (DOI for all versions); used in "How to cite".
+  zenodo: "https://doi.org/10.5281/zenodo.25012370",
   kaggle: {
     "ancient-bengal": "https://www.kaggle.com/code/ariful21/ancient-bengal-coin-classifier",
     "ne-india": "https://www.kaggle.com/code/ariful21/northeastern-coin-classifier",
